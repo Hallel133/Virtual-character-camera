@@ -1,0 +1,22 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+.pytest_cache/
+.ruff_cache/
+
+# Local test media, models and avatars (never committed)
+*.task
+*.vrm
+*.mp4
+tests/data/
+
+# Tauri / node (phase 2)
+node_modules/
+target/

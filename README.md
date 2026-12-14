@@ -1,1 +1,68 @@
-# Virtual-character-camera
+# Virtual character camera
+
+Free, open-source webcam motion capture for VRM avatars. Face, upper body, hands and (optionally) full body from a normal webcam, on macOS, Windows and Linux.
+
+> The Python package and command-line tool are named `vtrack`.
+>
+> Status: **phase 1, the tracking library** (`core/`). The desktop app (menu-bar/tray UI, Tauri) comes next.
+
+## What works today
+
+| Area | State |
+|---|---|
+| Face: head rotation, 52 ARKit blendshapes, VRM expressions, eye gaze | working |
+| Upper body: spine, chest, shoulders, arms, wrists | working |
+| Hands: finger curl + spread, thumb | working |
+| Full body: hips, legs, feet, root movement | working |
+| Profiles: Auto / Face / Upper / Full, with hysteresis | working |
+| Smoothing (One Euro), hold-then-fade on tracking loss, calibration | working |
+| Output: WebSocket + browser viewer, OBS overlay, VMC protocol | working |
+| Desktop app, PNG-tuber mode, native virtual camera | planned |
+
+## Quick start
+
+Requires [uv](https://docs.astral.sh/uv/) and Python 3.12.
+
+```bash
+cd core
+uv sync
+uv run vtrack run --preview --avatar /path/to/avatar.vrm
+```
+
+Then open <http://127.0.0.1:39540/>. You can also drop a `.vrm` file on the page.
+
+- **OBS:** add a *Browser Source* with URL `http://127.0.0.1:39540/overlay` (the background is transparent). Use OBS's *Start Virtual Camera* to use the avatar in Discord, Zoom or Meet.
+- **VMC receivers** (VSeeFace, Warudo, VNyan, VMC4B …): add `--vmc 127.0.0.1:39539`.
+- **Calibrate:** look straight at the camera with a neutral face, then click *Calibrate* in the viewer or press `c` in the preview window.
+
+The first run downloads the MediaPipe models (about 26 MB) into your user cache folder.
+
+## Commands
+
+| Command | Purpose |
+|---|---|
+| `vtrack run` | Track from a camera and serve the viewer, overlay and VMC |
+| `vtrack replay clip.mp4 --out annotated.mp4 --jsonl frames.jsonl` | Process a recorded clip |
+| `vtrack bench [clip.mp4]` | FPS, per-stage latency, head jitter, peak memory |
+| `vtrack cameras` | List cameras |
+| `vtrack models` | Download the models ahead of time |
+
+Common options: `--profile auto|face|upper|full`, `--no-mirror`, `--config settings.json`, `--camera N`.
+
+## How it works
+
+```
+camera → MediaPipe Tasks (face / pose / hands, parallel) → solvers → filters → Frame
+                                                                          ├─ WebSocket → viewer / OBS overlay / app
+                                                                          └─ VMC (OSC/UDP)
+```
+
+MediaPipe (Apache-2.0) provides the landmarks. vtrack's own work is turning them into avatar motion: bone rotations in the VRM normalized rig, expression mapping, filtering, calibration and profile switching. See [docs/conventions.md](docs/conventions.md) and [docs/protocol.md](docs/protocol.md).
+
+## Avatars
+
+VRM is an open, glTF-based format from the VRM Consortium; VRM 0.x and 1.0 files both load. VRM files carry their own license terms (`meta`): respect them.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

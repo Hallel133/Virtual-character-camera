@@ -1,0 +1,158 @@
+"""Face solver: head rotation, VRM expressions and eye gaze.
+
+Input is a MediaPipe FaceLandmarker result reduced to plain data:
+- ``blendshapes``: the 52 ARKit-named scores (0..1)
+- ``matrix``: the 4x4 facial transformation matrix (canonical face -> camera)
+
+The canonical face model is +Y up and faces +Z with the face's own left at +X,
+and the camera space is +X right, +Y up, +Z towards the viewer. That is the
+same frame vtrack uses for the avatar, so the matrix rotation is the head's
+world rotation directly (the image has already been mirrored if requested).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from ..config import TrackerConfig
+from ..mathx import q_from_matrix, q_identity, q_inv, q_mul
+
+ARKIT_NAMES = (
+    "browDownLeft", "browDownRight", "browInnerUp", "browOuterUpLeft", "browOuterUpRight",
+    "cheekPuff", "cheekSquintLeft", "cheekSquintRight",
+    "eyeBlinkLeft", "eyeBlinkRight", "eyeLookDownLeft", "eyeLookDownRight",
+    "eyeLookInLeft", "eyeLookInRight", "eyeLookOutLeft", "eyeLookOutRight",
+    "eyeLookUpLeft", "eyeLookUpRight", "eyeSquintLeft", "eyeSquintRight",
+    "eyeWideLeft", "eyeWideRight",
+    "jawForward", "jawLeft", "jawOpen", "jawRight",
+    "mouthClose", "mouthDimpleLeft", "mouthDimpleRight", "mouthFrownLeft", "mouthFrownRight",
+    "mouthFunnel", "mouthLeft", "mouthLowerDownLeft", "mouthLowerDownRight",
+    "mouthPressLeft", "mouthPressRight", "mouthPucker", "mouthRight",
+    "mouthRollLower", "mouthRollUpper", "mouthShrugLower", "mouthShrugUpper",
+    "mouthSmileLeft", "mouthSmileRight", "mouthStretchLeft", "mouthStretchRight",
+    "mouthUpperUpLeft", "mouthUpperUpRight", "noseSneerLeft", "noseSneerRight",
+    "tongueOut",
+)  # fmt: skip
+
+VRM_PRESETS = (
+    "aa", "ih", "ou", "ee", "oh",
+    "blinkLeft", "blinkRight",
+    "happy", "angry", "sad", "relaxed", "surprised",
+)  # fmt: skip
+
+
+def _clamp01(v: float) -> float:
+    return 0.0 if v < 0.0 else 1.0 if v > 1.0 else v
+
+
+def _remap(v: float, lo: float, hi: float) -> float:
+    return _clamp01((v - lo) / max(hi - lo, 1e-6))
+
+
+def swap_sides(bs: dict[str, float]) -> dict[str, float]:
+    out = {}
+    for k, v in bs.items():
+        if k.endswith("Left"):
+            out[k[:-4] + "Right"] = v
+        elif k.endswith("Right"):
+            out[k[:-5] + "Left"] = v
+        else:
+            out[k] = v
+    return out
+
+
+@dataclass
+class FaceCalibration:
+    head: np.ndarray = field(default_factory=q_identity)
+    # per-blendshape resting value, subtracted and rescaled
+    baseline: dict[str, float] = field(default_factory=dict)
+
+    def apply_blendshapes(self, bs: dict[str, float]) -> dict[str, float]:
+        if not self.baseline:
+            return bs
+        out = {}
+        for k, v in bs.items():
+            b = self.baseline.get(k, 0.0)
+            # Blinks and gaze are not offset: their rest value is meaningful.
+            if b <= 0.0 or k.startswith("eyeBlink") or k.startswith("eyeLook"):
+                out[k] = v
+            else:
+                out[k] = _clamp01((v - b) / max(1.0 - b, 1e-6))
+        return out
+
+
+@dataclass
+class FaceSolution:
+    head_world: np.ndarray
+    expressions: dict[str, float]
+    look_at: tuple[float, float]
+    raw: dict[str, float]
+
+
+def head_rotation(matrix: np.ndarray) -> np.ndarray:
+    return q_from_matrix(np.asarray(matrix, dtype=float)[:3, :3])
+
+
+def vrm_expressions(bs: dict[str, float], cfg: TrackerConfig) -> dict[str, float]:
+    g = bs.get
+    jaw = g("jawOpen", 0.0)
+    funnel = g("mouthFunnel", 0.0)
+    pucker = g("mouthPucker", 0.0)
+    smile = 0.5 * (g("mouthSmileLeft", 0.0) + g("mouthSmileRight", 0.0))
+    stretch = 0.5 * (g("mouthStretchLeft", 0.0) + g("mouthStretchRight", 0.0))
+    frown = 0.5 * (g("mouthFrownLeft", 0.0) + g("mouthFrownRight", 0.0))
+    brow_down = 0.5 * (g("browDownLeft", 0.0) + g("browDownRight", 0.0))
+    brow_up = g("browInnerUp", 0.0)
+    wide = 0.5 * (g("eyeWideLeft", 0.0) + g("eyeWideRight", 0.0))
+
+    e = {
+        "aa": jaw,
+        "oh": _clamp01(jaw * funnel * 2.0),
+        "ou": max(pucker, funnel) * (1.0 - jaw),
+        "ee": stretch,
+        "ih": smile * (1.0 - jaw) * 0.6,
+        "blinkLeft": _remap(g("eyeBlinkLeft", 0.0), cfg.blink_low, cfg.blink_high),
+        "blinkRight": _remap(g("eyeBlinkRight", 0.0), cfg.blink_low, cfg.blink_high),
+        "happy": smile,
+        "angry": brow_down,
+        "sad": _clamp01(frown * brow_up * 2.0),
+        "relaxed": 0.0,
+        "surprised": _clamp01(brow_up * wide * 2.0),
+    }
+    for k, gain in cfg.expression_gain.items():
+        if k in e:
+            e[k] = _clamp01(e[k] * gain)
+    return e
+
+
+def gaze(bs: dict[str, float], cfg: TrackerConfig) -> tuple[float, float]:
+    g = bs.get
+    yaw = 0.5 * (
+        (g("eyeLookOutLeft", 0.0) - g("eyeLookInLeft", 0.0)) + (g("eyeLookInRight", 0.0) - g("eyeLookOutRight", 0.0))
+    )
+    pitch = 0.5 * (
+        (g("eyeLookUpLeft", 0.0) - g("eyeLookDownLeft", 0.0)) + (g("eyeLookUpRight", 0.0) - g("eyeLookDownRight", 0.0))
+    )
+    return yaw * cfg.gaze_yaw_deg, pitch * cfg.gaze_pitch_deg
+
+
+def solve_face(
+    blendshapes: dict[str, float],
+    matrix: np.ndarray,
+    cfg: TrackerConfig,
+    calib: FaceCalibration | None = None,
+) -> FaceSolution:
+    bs = swap_sides(blendshapes) if cfg.swap_eye_sides else dict(blendshapes)
+    if calib:
+        bs = calib.apply_blendshapes(bs)
+    head = head_rotation(matrix)
+    if calib:
+        head = q_mul(q_inv(calib.head), head)
+    expr = vrm_expressions(bs, cfg)
+    if cfg.perfect_sync:
+        for k in ARKIT_NAMES:
+            if k in bs:
+                expr[k] = bs[k]
+    return FaceSolution(head_world=head, expressions=expr, look_at=gaze(bs, cfg), raw=bs)

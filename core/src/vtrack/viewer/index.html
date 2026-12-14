@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vtrack viewer</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f4f4f5; --fg: #18181b; --muted: #71717a; --panel: #ffffff; --line: #e4e4e7;
+    --accent: #2563eb; --ok: #16a34a; --bad: #dc2626;
+    font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #18181b; --fg: #f4f4f5; --muted: #a1a1aa; --panel: #27272a; --line: #3f3f46; }
+  }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); overflow: hidden; }
+  body.overlay { background: transparent; }
+  body.overlay #bar, body.overlay #drop { display: none; }
+  canvas { display: block; }
+  #bar {
+    position: fixed; top: 12px; left: 12px; right: 12px; display: flex; gap: 8px; align-items: center;
+    padding: 8px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+  }
+  #bar .grow { flex: 1; }
+  #status { display: flex; gap: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bad); display: inline-block; margin-right: 6px; }
+  .dot.on { background: var(--ok); }
+  button, select {
+    font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--line);
+    border-radius: 6px; padding: 4px 10px; cursor: pointer;
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #drop {
+    position: fixed; inset: 0; display: grid; place-items: center; color: var(--muted); pointer-events: none;
+  }
+  #drop.hidden { display: none; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/",
+  "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.6.1/lib/three-vrm.module.min.js"
+} }
+</script>
+</head>
+<body>
+<div id="bar">
+  <span id="status"><span><span id="dot" class="dot"></span><span id="conn">offline</span></span>
+    <span id="fps">– fps</span><span id="profile">–</span><span id="ms">– ms</span></span>
+  <span class="grow"></span>
+  <select id="profileSel" title="Tracking profile">
+    <option value="auto">Auto</option><option value="face">Face</option>
+    <option value="upper">Upper body</option><option value="full">Full body</option>
+  </select>
+  <button id="calib" title="Look straight at the camera with a neutral face">Calibrate</button>
+  <button id="load" class="primary">Load VRM…</button>
+  <input id="file" type="file" accept=".vrm" hidden>
+</div>
+<div id="drop">Drop a .vrm file here</div>
+
+<script type="module">
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
+
+const params = new URLSearchParams(location.search);
+const overlay = location.pathname.startsWith("/overlay") || params.has("overlay");
+if (overlay) document.body.classList.add("overlay");
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setSize(innerWidth, innerHeight);
+renderer.setClearColor(0x000000, 0);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.1, 20);
+camera.position.set(0, 1.35, 1.6);
+camera.lookAt(0, 1.3, 0);
+const light = new THREE.DirectionalLight(0xffffff, Math.PI);
+light.position.set(1, 1.5, 2);
+scene.add(light, new THREE.AmbientLight(0xffffff, 0.6));
+
+let vrm = null;
+let isVRM0 = false;
+let latest = null;
+const hipsRest = new THREE.Vector3();
+function receive(f) {
+  const reframe = latest?.profile !== f.profile;
+  latest = f;
+  if (reframe && vrm) frameCamera();
+}
+const api = (window.__vtrack = { loaded: false, meta: null, applyFrame: receive });
+
+const loader = new GLTFLoader();
+loader.register((parser) => new VRMLoaderPlugin(parser));
+
+async function loadVRM(url) {
+  const gltf = await loader.loadAsync(url);
+  const v = gltf.userData.vrm;
+  if (!v) throw new Error("not a VRM file");
+  VRMUtils.removeUnnecessaryVertices(gltf.scene);
+  VRMUtils.combineSkeletons(gltf.scene);
+  VRMUtils.rotateVRM0(v);
+  if (vrm) { scene.remove(vrm.scene); VRMUtils.deepDispose(vrm.scene); }
+  vrm = v;
+  isVRM0 = v.meta?.metaVersion === "0";
+  if (vrm.lookAt) vrm.lookAt.autoUpdate = false;
+  scene.add(vrm.scene);
+  document.getElementById("drop").classList.add("hidden");
+  hipsRest.copy(vrm.humanoid.getNormalizedBoneNode("hips").position);
+  measureHead();
+  frameCamera();
+  Object.assign(api, { loaded: true, vrm, meta: vrm.meta });
+}
+
+let headY = 1.4;
+function measureHead() {
+  vrm.humanoid.resetNormalizedPose();
+  vrm.humanoid.update();
+  vrm.scene.updateMatrixWorld(true);
+  const p = new THREE.Vector3();
+  vrm.humanoid.getRawBoneNode("head").getWorldPosition(p);
+  headY = p.y;
+}
+function frameCamera() {
+  const full = latest?.profile === "full";
+  const y = full ? headY * 0.55 : headY - 0.12;
+  camera.position.set(0, y + 0.05, full ? 3.6 : 1.4);
+  camera.lookAt(0, y, 0);
+}
+
+// -- apply a frame ------------------------------------------------------------
+const q = new THREE.Quaternion();
+function applyFrame(f) {
+  if (!vrm) return;
+  const h = vrm.humanoid;
+  h.resetNormalizedPose();
+  for (const [name, r] of Object.entries(f.bones)) {
+    const node = h.getNormalizedBoneNode(name);
+    if (!node) continue;
+    // VRM 0.x rigs face -Z and are turned around by rotateVRM0: conjugate by 180° about Y.
+    if (isVRM0) q.set(-r[0], r[1], -r[2], r[3]); else q.set(r[0], r[1], r[2], r[3]);
+    node.quaternion.copy(q);
+  }
+  const hips = h.getNormalizedBoneNode("hips");
+  if (hips) {
+    const r = f.profile === "full" ? f.root : [0, 0, 0];
+    const s = isVRM0 ? -1 : 1;
+    hips.position.set(hipsRest.x + s * r[0], hipsRest.y + r[1], hipsRest.z + s * r[2]);
+  }
+  const em = vrm.expressionManager;
+  if (em) {
+    em.resetValues();
+    for (const [name, v] of Object.entries(f.expressions)) {
+      if (em.getExpression(name)) em.setValue(name, v);
+    }
+  }
+  if (vrm.lookAt) { vrm.lookAt.yaw = f.lookAt[0]; vrm.lookAt.pitch = f.lookAt[1]; }
+}
+
+// -- connection ---------------------------------------------------------------
+const wsUrl = params.get("ws") || `ws://${location.host}/ws`;
+let ws = null, frames = 0, lastFpsT = performance.now();
+function connect() {
+  ws = new WebSocket(wsUrl);
+  ws.onopen = () => { setConn(true); };
+  ws.onclose = () => { setConn(false); setTimeout(connect, 1000); };
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.type !== "frame") return;
+    receive(msg);
+    frames++;
+  };
+}
+function setConn(on) {
+  document.getElementById("dot").classList.toggle("on", on);
+  document.getElementById("conn").textContent = on ? "tracking" : "offline";
+}
+function send(obj) { if (ws?.readyState === 1) ws.send(JSON.stringify(obj)); }
+connect();
+
+// -- UI -----------------------------------------------------------------------
+const file = document.getElementById("file");
+document.getElementById("load").onclick = () => file.click();
+file.onchange = () => file.files[0] && loadFile(file.files[0]);
+document.getElementById("calib").onclick = () => send({ cmd: "calibrate" });
+document.getElementById("profileSel").onchange = (e) => send({ cmd: "profile", value: e.target.value });
+addEventListener("dragover", (e) => e.preventDefault());
+addEventListener("drop", (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) loadFile(f); });
+function loadFile(f) {
+  const url = URL.createObjectURL(f);
+  loadVRM(url).catch((err) => alert(err.message)).finally(() => URL.revokeObjectURL(url));
+}
+
+// Avatar served by `vtrack run --avatar file.vrm` (needed for the OBS overlay).
+fetch("/avatar.vrm").then(async (r) => {
+  if (!r.ok) return;
+  const url = URL.createObjectURL(await r.blob());
+  loadVRM(url).finally(() => URL.revokeObjectURL(url));
+}).catch(() => {});
+
+addEventListener("resize", () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+const timer = new THREE.Timer();
+renderer.setAnimationLoop((time) => {
+  timer.update(time);
+  const dt = timer.getDelta();
+  if (latest) applyFrame(latest);
+  if (vrm) vrm.update(dt);
+  renderer.render(scene, camera);
+  const now = performance.now();
+  if (now - lastFpsT > 1000) {
+    document.getElementById("fps").textContent = `${Math.round(frames * 1000 / (now - lastFpsT))} fps`;
+    if (latest) {
+      document.getElementById("profile").textContent = latest.profile;
+      document.getElementById("ms").textContent = `${Math.round(latest.timings.total ?? 0)} ms`;
+    }
+    frames = 0; lastFpsT = now;
+  }
+});
+</script>
+</body>
+</html>
