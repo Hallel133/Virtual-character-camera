@@ -38,10 +38,18 @@ class HoldFade:
             return 0.0
         return max(0.0, 1.0 - (age - self.hold) / self.fade)
 
-    def current(self, t: float) -> tuple[dict[str, np.ndarray], dict[str, float], float]:
+    def current(
+        self, t: float, rest: dict[str, np.ndarray] | None = None
+    ) -> tuple[dict[str, np.ndarray], dict[str, float], float]:
+        """Current bones/values and their weight. While fading, bones are
+        blended towards ``rest`` (identity for bones it does not list) and
+        values towards 0. Once fully faded, empty dicts are returned."""
         w = self.weight(t)
         if w >= 1.0:
             return self.bones, self.values, w
-        bones = {k: q_slerp(q_identity(), q, w) for k, q in self.bones.items()} if w > 0 else {}
-        values = {k: v * w for k, v in self.values.items()} if w > 0 else {}
+        if w <= 0.0:
+            return {}, {}, 0.0
+        rest = rest or {}
+        bones = {k: q_slerp(rest.get(k, q_identity()), q, w) for k, q in self.bones.items()}
+        values = {k: v * w for k, v in self.values.items()}
         return bones, values, w

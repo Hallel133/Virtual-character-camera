@@ -25,7 +25,11 @@ from ..mathx import (
     q_rotate,
     q_slerp,
 )
-from .rig import PARENT, P, Y, Z, arm_rest_dir
+from .rig import PARENT, P, Y, Z, arm_rest_dir, idle
+
+# Landmarks closer than this to the image border (normalized coords) count as
+# out of frame: MediaPipe still guesses them, often with high visibility.
+FRAME_MARGIN = 0.02
 
 # Minimum share of the forearm (or shin) that must be off the bone axis for
 # the bend plane to define the twist. Below this the limb is "straight".
@@ -83,12 +87,29 @@ class BodySolver:
         self._prev: dict[str, np.ndarray] = {}
 
     def solve(
-        self, world_lm: np.ndarray, visibility: np.ndarray, full: bool, depth_weight: float = 1.0, vis_min: float = 0.5
+        self,
+        world_lm: np.ndarray,
+        visibility: np.ndarray,
+        full: bool,
+        depth_weight: float = 1.0,
+        vis_min: float = 0.5,
+        image_lm: np.ndarray | None = None,
     ) -> dict[str, np.ndarray]:
-        """Return *world* rotations for the torso, arms and (if ``full``) legs."""
+        """Return *world* rotations for the torso and for every limb that is
+        actually seen. A limb whose joints are not visible or lie outside the
+        image (``image_lm``, normalized coords) is left out; the caller shows
+        it in the idle pose."""
         p = to_avatar(world_lm, depth_weight)
         vis = np.asarray(visibility, dtype=float)
         W: dict[str, np.ndarray] = {}
+
+        def seen(*idx: int) -> bool:
+            if min(vis[i] for i in idx) < vis_min:
+                return False
+            if image_lm is None:
+                return True
+            lo, hi = FRAME_MARGIN, 1.0 - FRAME_MARGIN
+            return all(lo <= image_lm[i, 0] <= hi and lo <= image_lm[i, 1] <= hi for i in idx)
 
         sh_l, sh_r = p[P.L_SHOULDER], p[P.R_SHOULDER]
         hip_l, hip_r = p[P.L_HIP], p[P.R_HIP]
@@ -98,7 +119,7 @@ class BodySolver:
             up = Y.copy()
 
         chest = q_from_basis(sh_l - sh_r, up)
-        if full and min(vis[P.L_HIP], vis[P.R_HIP]) > vis_min:
+        if full and seen(P.L_HIP, P.R_HIP):
             hips = q_from_basis(hip_l - hip_r, up)
         else:
             # Lower body not tracked: keep the hips at rest, the spine takes half.
@@ -109,16 +130,19 @@ class BodySolver:
 
         for side in ("left", "right"):
             s, e, w = (P.L_SHOULDER, P.L_ELBOW, P.L_WRIST) if side == "left" else (P.R_SHOULDER, P.R_ELBOW, P.R_WRIST)
-            if min(vis[s], vis[e]) < vis_min:
+            if not seen(s, e):
                 continue
             prev = self._prev.get(f"{side}UpperArm")
-            # Elbow flexion with palms down in the T-pose moves the forearm forward (+Z).
-            upper, lower = _limb_world(p[e] - p[s], p[w] - p[e], arm_rest_dir(side), Z, prev)
-            if vis[w] < vis_min:
-                lower = upper
+            if seen(w):
+                # Elbow flexion with palms down in the T-pose moves the forearm forward (+Z).
+                upper, lower = _limb_world(p[e] - p[s], p[w] - p[e], arm_rest_dir(side), Z, prev)
+            else:
+                # Wrist out of view: aim the upper arm, give the forearm its idle bend.
+                base = prev if prev is not None else q_identity()
+                upper = q_mul(q_from_two_vectors(q_rotate(base, arm_rest_dir(side)), p[e] - p[s]), base)
+                lower = q_mul(upper, idle(f"{side}LowerArm"))
             W[f"{side}UpperArm"] = upper
             W[f"{side}LowerArm"] = lower
-            W[f"{side}Hand"] = lower
 
         if full:
             for side in ("left", "right"):
@@ -127,16 +151,16 @@ class BodySolver:
                     if side == "left"
                     else (P.R_HIP, P.R_KNEE, P.R_ANKLE, P.R_FOOT)
                 )
-                if min(vis[h], vis[k]) < vis_min:
+                if not seen(h, k):
                     continue
                 prev = self._prev.get(f"{side}UpperLeg")
                 # Knee flexion moves the shin backwards (-Z).
                 upper, lower = _limb_world(p[k] - p[h], p[a] - p[k], -Y, -Z, prev)
-                if vis[a] < vis_min:
+                if not seen(a):
                     lower = upper
                 W[f"{side}UpperLeg"] = upper
                 W[f"{side}LowerLeg"] = lower
-                if min(vis[a], vis[f]) > vis_min:
+                if seen(a, f):
                     foot_dir = p[f] - p[a]
                     W[f"{side}Foot"] = q_mul(q_from_two_vectors(q_rotate(lower, Z), foot_dir), lower)
 

@@ -19,7 +19,7 @@ from .profiles import AutoProfile, Profile
 from .solve.body import BodySolver, apply_limits, head_and_neck, local_from_world
 from .solve.face import FaceCalibration, head_rotation, solve_face
 from .solve.hands import solve_hand
-from .solve.rig import P
+from .solve.rig import GROUPS, IDLE_POSE, P
 
 _BLINKS = ("blinkLeft", "blinkRight")
 
@@ -74,8 +74,9 @@ class Tracker:
         self._lock = threading.Lock()
         self._reset_filters()
         self._face_hold = HoldFade(self.cfg.hold_seconds, self.cfg.fade_seconds)
-        self._pose_hold = HoldFade(self.cfg.hold_seconds, self.cfg.fade_seconds)
-        self._hand_hold = {s: HoldFade(self.cfg.hold_seconds, self.cfg.fade_seconds) for s in ("left", "right")}
+        # One hold per bone group: a limb that stops being tracked keeps its last
+        # pose for a moment, then eases into the idle pose.
+        self._holds = {g: HoldFade(self.cfg.hold_seconds, self.cfg.fade_seconds) for g in GROUPS}
         self._last_pose_vis: np.ndarray | None = None
         self.last_detections: Detections | None = None
 
@@ -174,44 +175,55 @@ class Tracker:
         world: dict[str, np.ndarray] = {}
         if profile >= Profile.UPPER and det.pose_world is not None:
             raw = self.body.solve(
-                det.pose_world, det.pose_visibility, full=profile == Profile.FULL, depth_weight=cfg.depth_weight
+                det.pose_world,
+                det.pose_visibility,
+                full=profile == Profile.FULL,
+                depth_weight=cfg.depth_weight,
+                image_lm=det.pose_image,
             )
             world = {k: self._f_body(k, q, t) for k, q in raw.items()}
-            self._pose_hold.update(t, world)
             if profile == Profile.FULL and det.pose_image is not None:
                 center = 0.5 * (det.pose_image[P.L_HIP] + det.pose_image[P.R_HIP])
                 ref = self.calib.root_center if self.calib.root_center is not None else np.array([0.5, 0.5, 0])
                 off = np.array([center[0] - ref[0], -(center[1] - ref[1]), 0.0]) * cfg.root_scale
                 frame.root = self._f_root(off, t)
-        elif profile >= Profile.UPPER:
-            world, _, _ = self._pose_hold.current(t)
-        conf["pose"] = self._pose_hold.weight(t) if profile >= Profile.UPPER else 0.0
 
         # Hands -------------------------------------------------------------
-        fingers: dict[str, np.ndarray] = {}
+        fingers: dict[str, dict[str, np.ndarray]] = {}
         if profile >= Profile.UPPER:
             assigned = assign_hands(det.hands, det.pose_image, det.pose_visibility, cfg.hand_wrist_visibility)
-            for side in ("left", "right"):
-                hold = self._hand_hold[side]
-                h = assigned.get(side)
-                if h is not None:
-                    hand_w, local = solve_hand(h.world, side, cfg.depth_weight)
-                    bones = {k: self._f_fingers(k, q, t) for k, q in local.items()}
-                    bones[f"{side}Hand"] = self._f_fingers(f"{side}Hand", hand_w, t)
-                    hold.update(t, bones)
-                hb, _, conf[f"hand_{side}"] = hold.current(t)
-                hand_w = hb.pop(f"{side}Hand", None) if hb else None
-                if hand_w is not None and f"{side}LowerArm" in world:
-                    world[f"{side}Hand"] = hand_w
-                fingers.update(hb)
+            for side, h in assigned.items():
+                hand_w, local = solve_hand(h.world, side, cfg.depth_weight)
+                fingers[side] = {k: self._f_fingers(k, q, t) for k, q in local.items()}
+                # The wrist rotation only makes sense on a tracked forearm.
+                if f"{side}LowerArm" in world:
+                    world[f"{side}Hand"] = self._f_fingers(f"{side}Hand", hand_w, t)
 
-        # Assemble local rotations -------------------------------------------
-        chest_w = world.get("chest", q_identity())
-        local = apply_limits(local_from_world(world)) if world else {}
-        neck, head = head_and_neck(head_world, chest_w, cfg.neck_share)
-        local["neck"] = neck
-        local["head"] = head
-        local.update(fingers)
+        # Update per-group holds with what was tracked this frame ------------
+        tracked = local_from_world(world) if world else {}
+        for bones in fingers.values():
+            tracked.update(bones)
+        for group, bones in GROUPS.items():
+            got = {b: tracked[b] for b in bones if b in tracked}
+            # A group counts as tracked when its first bone is (chest for the torso).
+            key = "chest" if group == "torso" else bones[0]
+            if group.endswith("Hand"):
+                key = bones[1]  # first finger bone: the hand was detected
+            if key in got:
+                self._holds[group].update(t, got)
+
+        # Assemble: idle pose, overwritten by held / fading tracked groups ---
+        local = {k: q.copy() for k, q in IDLE_POSE.items()}
+        for group, hold in self._holds.items():
+            bones, _, w = hold.current(t, rest=IDLE_POSE)
+            local.update(bones)
+            if group == "torso":
+                conf["pose"] = w
+            elif group.endswith("Hand"):
+                conf[f"hand_{group[:-4]}"] = w
+        local = apply_limits(local)
+        chest_w = compose_world(local, "chest")
+        local["neck"], local["head"] = head_and_neck(head_world, chest_w, cfg.neck_share)
         local = apply_limits(local)
         frame.bones = local
         return frame

@@ -96,3 +96,64 @@ def unity_bone_name(vrm_name: str) -> str:
             rest = _UNITY_THUMB.get(rest, rest)
             return side.capitalize() + rest
     return vrm_name[0].upper() + vrm_name[1:]
+
+
+# -- Idle pose ----------------------------------------------------------------
+# Relaxed standing pose used for every bone that is not tracked (arms out of
+# frame, fingers when no hand is seen, legs in the upper-body profile). Without
+# it an untracked bone keeps the identity rotation, which in the normalized rig
+# is the T-pose. Values are local rotations.
+
+# Bone groups: each group is held and faded to idle as one unit.
+GROUPS: dict[str, tuple[str, ...]] = {
+    "torso": ("hips", "spine", "chest"),
+    "leftArm": ("leftUpperArm", "leftLowerArm"),
+    "rightArm": ("rightUpperArm", "rightLowerArm"),
+    "leftHand": ("leftHand",)
+    + tuple(f"left{f}{j}" for f in FINGERS[1:] for j in ("Proximal", "Intermediate", "Distal"))
+    + ("leftThumbMetacarpal", "leftThumbProximal", "leftThumbDistal"),
+    "rightHand": ("rightHand",)
+    + tuple(f"right{f}{j}" for f in FINGERS[1:] for j in ("Proximal", "Intermediate", "Distal"))
+    + ("rightThumbMetacarpal", "rightThumbProximal", "rightThumbDistal"),
+    "leftLeg": ("leftUpperLeg", "leftLowerLeg", "leftFoot"),
+    "rightLeg": ("rightUpperLeg", "rightLowerLeg", "rightFoot"),
+}
+
+
+def _axis_angle(axis, deg: float) -> np.ndarray:
+    import math
+
+    from ..mathx import q_from_axis_angle
+
+    return q_from_axis_angle(np.asarray(axis, dtype=float), math.radians(deg))
+
+
+def _build_idle(
+    arm_down: float = 70.0, arm_forward: float = 8.0, elbow: float = 20.0, finger_curl=(15.0, 20.0, 10.0)
+) -> dict[str, np.ndarray]:
+    from ..mathx import q_mul
+
+    pose: dict[str, np.ndarray] = {}
+    for side in SIDES:
+        s = side_sign(side)
+        # Lower the arm about Z, then swing it slightly forward about Y.
+        pose[f"{side}UpperArm"] = q_mul(_axis_angle(Y, -s * arm_forward), _axis_angle(Z, -s * arm_down))
+        # Elbow hinge: forearm bends towards +Z in the arm's own frame.
+        pose[f"{side}LowerArm"] = _axis_angle(Y, -s * elbow)
+        curl_axis = -s * Z  # rest direction x (-Y), see hands.curl_axis
+        for f in FINGERS[1:]:
+            for j, deg in zip(("Proximal", "Intermediate", "Distal"), finger_curl, strict=True):
+                pose[f"{side}{f}{j}"] = _axis_angle(curl_axis, deg)
+        pose[f"{side}ThumbProximal"] = _axis_angle(curl_axis, 10.0)
+        pose[f"{side}ThumbDistal"] = _axis_angle(curl_axis, 10.0)
+    return pose
+
+
+IDLE_POSE: dict[str, np.ndarray] = _build_idle()
+
+
+def idle(bone: str) -> np.ndarray:
+    from ..mathx import q_identity
+
+    q = IDLE_POSE.get(bone)
+    return q.copy() if q is not None else q_identity()
