@@ -106,3 +106,35 @@ def test_foreign_origin_rejected(clip):
             assert json.loads(ws.recv(timeout=3))["type"] == "state"
     finally:
         s.close()
+
+
+def _png(path):
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * 16)
+    return str(path)
+
+
+def test_png_slots_merge_and_threshold(clip, tmp_path):
+    s = _session(clip).start()
+    try:
+        s.apply_now({"cmd": "avatar", "png": {"slots": {"idle_open": _png(tmp_path / "a.png")}}})
+        s.apply_now({"cmd": "avatar", "png": {"slots": {"talk_open": _png(tmp_path / "b.png")}}})
+        s.apply_now({"cmd": "avatar", "png": {"threshold": 0.5}})
+        a = s.state()["avatar"]
+        assert a["kind"] == "png" and set(a["slots"]) == {"idle_open", "talk_open"} and a["threshold"] == 0.5
+        img = urllib.request.urlopen(s.server.url + "avatar/png/talk_open", timeout=3).read()
+        assert img.startswith(b"\x89PNG")
+    finally:
+        s.close()
+
+
+def test_dismiss_clears_error(clip, tmp_path):
+    s = _session(clip).start()
+    try:
+        bad = tmp_path / "x.vrm"
+        bad.write_text("nope")
+        s.apply_now({"cmd": "avatar", "path": str(bad)})
+        assert s.state()["error"]["code"] == AVATAR_INVALID
+        s.apply_now({"cmd": "dismiss"})
+        assert s.state()["error"] is None
+    finally:
+        s.close()

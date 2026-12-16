@@ -20,3 +20,8 @@ tests/data/
 # Tauri / node (phase 2)
 node_modules/
 target/
+
+# Built UI (app/dist) and the overlay copied into the Python package
+app/dist/
+core/src/vtrack/viewer/overlay.html
+core/src/vtrack/viewer/assets/

@@ -81,6 +81,7 @@ class Session:
         self.tracking = True
         self.error: dict | None = None
         self.avatar: dict[str, Any] = {"kind": None}
+        self.png_paths: dict[str, str] = {}
         self.avatar_version = 0
         self.vmc_cfg = {"enabled": False, "host": "127.0.0.1", "port": 39539, **self.saved.get("vmc", {})}
         if vmc:
@@ -234,7 +235,10 @@ class Session:
             t.set_config(replace(t.cfg, profile=v))
             self._save(config={**self.saved.get("config", {}), "profile": v})
         elif c == "config" and isinstance(v, dict):
+            old = (t.cfg.delegate, dict(t.cfg.threads))
             t.set_config(TrackerConfig.from_dict({**asdict(t.cfg), **v}))
+            if (t.cfg.delegate, dict(t.cfg.threads)) != old:
+                self._restart_detector()
             self.saved["config"] = {**self.saved.get("config", {}), **v}
             self._save(config=self.saved["config"])
         elif c == "tracking":
@@ -256,6 +260,12 @@ class Session:
             return True
         elif c == "cameras":
             self.cams = list_cameras()
+        elif c == "reopen":
+            if self.tracking:
+                self._open_source(self.camera_spec)
+            return True
+        elif c == "dismiss":
+            self._set_error(None)
         elif c == "capture" and isinstance(v, dict):
             for k in ("width", "height", "fps"):
                 if k in v:
@@ -268,8 +278,12 @@ class Session:
             if cmd.get("path"):
                 self._set_vrm(cmd["path"])
             elif isinstance(cmd.get("png"), dict):
+                # Slots merge into the current PNG set, so the app can send one at a time.
                 p = cmd["png"]
-                self._set_png(p.get("slots", {}), float(p.get("threshold", 0.3)))
+                current = self.png_paths if self.avatar.get("kind") == "png" else {}
+                slots = {**current, **{k: v for k, v in (p.get("slots") or {}).items() if v}}
+                threshold = float(p.get("threshold", self.avatar.get("threshold", 0.3)))
+                self._set_png(slots, threshold)
             elif cmd.get("clear"):
                 self._clear_avatar()
         elif c == "vmc" and isinstance(v, dict):
@@ -352,6 +366,7 @@ class Session:
                     return
                 files[slot] = p
         self._clear_avatar(save=False)
+        self.png_paths = {k: str(v) for k, v in files.items()}
         self.avatar_version += 1
         urls = {}
         for slot, p in files.items():
@@ -369,6 +384,13 @@ class Session:
         self.avatar = {"kind": None}
         if save:
             self._save(avatar=None)
+
+    def _restart_detector(self) -> None:
+        from .detect.runner import Detector
+
+        self.tracker.detector.close()
+        self.tracker.detector = Detector(self.tracker.cfg.delegate, self.tracker.cfg.threads)
+        self.tracker.detector.warmup()
 
     # -- outputs -----------------------------------------------------------------
     def _apply_vmc(self) -> None:

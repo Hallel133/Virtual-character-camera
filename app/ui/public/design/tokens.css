@@ -1,0 +1,131 @@
+/* Design System — generated from tokens.json */
+:root, [data-theme="light"] {
+  --obs-dark: #181819; /* The brand dark. Source of primary and text in light, and of surface in dark. */
+  --bg: #f7f7f8; /* Page background. */
+  --surface: #ffffff; /* Cards, navigation, dialogs, inputs. */
+  --surface-muted: #efeff1; /* Hover fill, skeleton lines, neutral badges. */
+  --surface-pressed: #e3e3e7; /* Pressed (active) fill for secondary, ghost and icon buttons. */
+  --border: #e2e2e6; /* Decorative dividers and card edges only, never the sole edge of a control. */
+  --border-strong: #808089; /* Edges of inputs and secondary buttons. At least 3:1 on surface and bg. */
+  --text: var(--obs-dark); /* Body text and headings on bg, surface and surface-muted. */
+  --text-muted: #56565f; /* Secondary text on bg, surface and surface-muted. */
+  --primary: var(--obs-dark); /* Fill of the one main action per view; current nav item. */
+  --primary-hover: #343438; /* Primary button hover. */
+  --primary-active: #000000; /* Primary button pressed. */
+  --on-primary: #ffffff; /* Text and icons on primary, primary-hover, primary-active. */
+  --accent: #1d56c9; /* Focus ring and informational text on bg, surface and accent-soft. */
+  --accent-soft: #e8effc; /* Informational background. */
+  --success: #05664f; /* Success text on surface and success-soft. Always with a word or icon. */
+  --success-soft: #e2f3ee; /* Success background. */
+  --warning: #805000; /* Warning text on surface and warning-soft. */
+  --warning-soft: #fbf0dc; /* Warning background. */
+  --danger: #b42318; /* Destructive buttons, error text and borders on surface and danger-soft. */
+  --danger-hover: #9a1d14; /* Danger button hover. */
+  --danger-active: #7f170f; /* Danger button pressed. */
+  --danger-soft: #fdebe9; /* Error background. */
+  --on-danger: #ffffff; /* Text on danger, danger-hover, danger-active. */
+  --disabled-bg: #e9e9ec; /* Fill of disabled controls. */
+  --disabled-text: #71717a; /* Text of disabled controls. */
+  --shadow-raised: 0 12px 32px rgba(0,0,0,0.16); /* Dialogs and toasts only. */
+}
+[data-theme="dark"] {
+  --obs-dark: #181819;
+  --bg: #0f0f10;
+  --surface: var(--obs-dark);
+  --surface-muted: #252528;
+  --surface-pressed: #303034;
+  --border: #323237;
+  --border-strong: #76767f;
+  --text: #f4f4f5;
+  --text-muted: #b4b4bc;
+  --primary: #f4f4f5;
+  --primary-hover: #dcdce0;
+  --primary-active: #c6c6cc;
+  --on-primary: var(--obs-dark);
+  --accent: #8db6ff;
+  --accent-soft: #1a2742;
+  --success: #5fd6b6;
+  --success-soft: #10302a;
+  --warning: #f2bd5c;
+  --warning-soft: #35270d;
+  --danger: #ff9a90;
+  --danger-hover: #ff857a;
+  --danger-active: #f56f63;
+  --danger-soft: #3b1a17;
+  --on-danger: #1f0705;
+  --disabled-bg: #27272a;
+  --disabled-text: #8a8a93;
+  --shadow-raised: 0 12px 32px rgba(0,0,0,0.5);
+}
+:root {
+  --space-1: 4px; /* Gap between nav items. */
+  --space-2: 8px; /* Label to input; icon to text. */
+  --space-3: 12px; /* Gap between buttons. */
+  --space-4: 16px; /* Page gutter on phones; gap between cards. */
+  --space-5: 24px; /* Card and dialog padding. */
+  --space-6: 32px; /* Between page sections. */
+  --space-7: 48px; /* Top and bottom of a page. */
+  --control-height: 44px; /* Minimum height of every button, input and tap target. */
+  --control-height-lg: 52px; /* Large buttons for the main call to action. */
+  --buttons-radius: 13px; /* All buttons, icon buttons and nav items. */
+  --radius-sm: 8px; /* Inputs, alerts, toasts, skeleton lines. */
+  --radius-lg: 18px; /* Cards and dialogs. */
+  --radius-full: 999px; /* Badges, switches, spinners. */
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --text-display: 700 2rem/2.5rem var(--font-sans); /* One per page: the page title. */
+  --text-title: 700 1.5rem/2rem var(--font-sans); /* Section titles. */
+  --text-heading: 600 1.125rem/1.625rem var(--font-sans); /* Card and state titles. */
+  --text-body: 400 1rem/1.5rem var(--font-sans); /* Default text and inputs. */
+  --text-body-sm: 400 0.875rem/1.25rem var(--font-sans); /* Hints, errors, secondary detail. */
+  --text-label: 600 0.875rem/1.25rem var(--font-sans); /* Field labels. */
+  --text-caption: 600 0.75rem/1rem var(--font-sans); /* Badges. */
+}
+.display {
+  font-family: var(--font-sans);
+  font-size: 2rem;
+  line-height: 2.5rem;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.title {
+  font-family: var(--font-sans);
+  font-size: 1.5rem;
+  line-height: 2rem;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.heading {
+  font-family: var(--font-sans);
+  font-size: 1.125rem;
+  line-height: 1.625rem;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.body {
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  line-height: 1.5rem;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.body-sm {
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.label {
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.caption {
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 600;
+  letter-spacing: 0;
+}
