@@ -130,26 +130,33 @@ class NeutralPitch:
     eye level) and removes it. Median over ``window`` seconds at 2 Hz,
     limited to +-``max_deg``."""
 
-    def __init__(self, window: float = 30.0, max_deg: float = 20.0):
+    def __init__(self, window: float = 30.0, max_deg: float = 20.0, ease: float = 2.0):
         self.window = window
         self.max = math.radians(max_deg)
+        self.ease = ease  # seconds: the applied offset glides to the target, never jumps
         self._samples: list[tuple[float, float]] = []
+        self._last_sample: float | None = None
         self._last_t: float | None = None
+        self.target = 0.0
         self.pitch = 0.0
 
     def reset(self) -> None:
         self._samples.clear()
-        self._last_t = None
-        self.pitch = 0.0
+        self._last_sample = self._last_t = None
+        self.target = self.pitch = 0.0
 
     def update(self, head: np.ndarray, t: float) -> np.ndarray:
-        if self._last_t is None or t - self._last_t >= 0.5:
-            self._last_t = t
+        if self._last_sample is None or t - self._last_sample >= 0.5:
+            self._last_sample = t
             self._samples.append((t, q_to_euler(head)[0]))
             self._samples = [(ts, p) for ts, p in self._samples if t - ts <= self.window]
             if len(self._samples) >= 6:  # ~3 s before it starts correcting
                 med = float(np.median([p for _, p in self._samples]))
-                self.pitch = max(-self.max, min(self.max, med))
+                self.target = max(-self.max, min(self.max, med))
+        if self._last_t is not None and t > self._last_t:
+            k = 1.0 - math.exp(-(t - self._last_t) / self.ease)
+            self.pitch += (self.target - self.pitch) * k
+        self._last_t = t
         return q_mul(q_from_axis_angle(np.array([1.0, 0.0, 0.0]), -self.pitch), head)
 
 
