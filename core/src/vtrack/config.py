@@ -14,10 +14,26 @@ class FilterParams:
     d_cutoff: float = 1.0
 
 
+def _default_ranges() -> dict[str, list[float]]:
+    # Raw input range of each expression formula mapped to 0..1 (see solve/face.py).
+    return {
+        "aa": [0.04, 0.40],
+        "oh": [0.02, 0.20],
+        "ou": [0.15, 0.60],
+        "ee": [0.05, 0.40],
+        "ih": [0.10, 0.50],
+        "happy": [0.15, 0.70],
+        "angry": [0.15, 0.60],
+        "sad": [0.05, 0.40],
+        "surprised": [0.05, 0.40],
+    }
+
+
 def _default_filters() -> dict[str, FilterParams]:
     return {
         "head": FilterParams(1.0, 0.3),
         "expressions": FilterParams(1.5, 0.5),
+        "mouth": FilterParams(3.0, 1.0),
         "blink": FilterParams(4.0, 1.0),
         "gaze": FilterParams(2.0, 0.5),
         "body": FilterParams(0.8, 0.2),
@@ -58,6 +74,15 @@ class TrackerConfig:
     perfect_sync: bool = True
     # Per-expression gain multipliers, e.g. {"happy": 1.3}
     expression_gain: dict[str, float] = field(default_factory=dict)
+    # Input range [low, high] of each expression mapped to 0..1
+    expression_ranges: dict[str, list[float]] = field(default_factory=_default_ranges)
+    # How strongly the strongest mouth shape (aa/ih/ou/ee/oh) wins over the others
+    viseme_sharpness: float = 4.0
+    # Learn each blendshape's resting value and subtract it (no Calibrate needed)
+    auto_baseline: bool = True
+    baseline_window: float = 20.0  # seconds of history
+    baseline_percentile: float = 5.0
+    baseline_cap: float = 0.6  # never treat more than this as "resting"
     filters: dict[str, FilterParams] = field(default_factory=_default_filters)
     # Root (hips) translation scale, metres per unit of normalized image coords
     root_scale: float = 1.0
@@ -69,6 +94,8 @@ class TrackerConfig:
     def from_dict(cls, data: dict) -> TrackerConfig:
         names = {f.name for f in fields(cls)}
         kwargs = {k: v for k, v in data.items() if k in names}
+        if "expression_ranges" in kwargs:
+            kwargs["expression_ranges"] = {**_default_ranges(), **kwargs["expression_ranges"]}
         if "filters" in kwargs:
             merged = _default_filters()
             for k, v in kwargs["filters"].items():

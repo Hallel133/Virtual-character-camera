@@ -17,7 +17,7 @@ from .frame import Frame
 from .mathx import q_identity, q_mul
 from .profiles import AutoProfile, Profile
 from .solve.body import BodySolver, apply_limits, head_and_neck, local_from_world
-from .solve.face import FaceCalibration, head_rotation, solve_face
+from .solve.face import VISEMES, BaselineTracker, FaceCalibration, head_rotation, solve_face
 from .solve.hands import solve_hand
 from .solve.rig import GROUPS, IDLE_POSE, P
 
@@ -86,6 +86,13 @@ class Tracker:
         self._f_body = FilterBank(f["body"], quat=True)
         self._f_fingers = FilterBank(f["fingers"], quat=True)
         self._f_expr = FilterBank(f["expressions"])
+        self._f_mouth = FilterBank(f["mouth"])
+        # Keep the learned resting face across settings changes unless the
+        # baseline settings themselves changed.
+        b = getattr(self, "_baseline", None)
+        params = (self.cfg.baseline_window, self.cfg.baseline_percentile, self.cfg.baseline_cap)
+        if b is None or (b.window, b.percentile, b.cap) != params:
+            self._baseline = BaselineTracker(*params)
         self._f_blink = FilterBank(f["blink"])
         self._f_gaze = OneEuro(f["gaze"])
         self._f_root = OneEuro(f["root"])
@@ -158,11 +165,16 @@ class Tracker:
                 if det.pose_image is not None:
                     self.calib.root_center = 0.5 * (det.pose_image[P.L_HIP] + det.pose_image[P.R_HIP])
                 self._calib_request = False
-            sol = solve_face(det.face_blendshapes, det.face_matrix, cfg, self.calib.face)
+            sol = solve_face(det.face_blendshapes, det.face_matrix, cfg, self.calib.face, self._baseline, t)
             head = self._f_head("head", sol.head_world, t)
             expr = {}
             for k, v in sol.expressions.items():
-                bank = self._f_blink if k in _BLINKS or k.startswith("eyeBlink") else self._f_expr
+                if k in _BLINKS or k.startswith("eyeBlink"):
+                    bank = self._f_blink
+                elif k in VISEMES:
+                    bank = self._f_mouth
+                else:
+                    bank = self._f_expr
                 expr[k] = float(np.clip(bank(k, v, t), 0.0, 1.0))
             yaw, pitch = self._f_gaze(np.array(sol.look_at), t)
             self._face_hold.update(t, {"head": head}, {**expr, "_yaw": yaw, "_pitch": pitch})

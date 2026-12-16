@@ -36,8 +36,8 @@ def test_calibration_removes_neutral_offset():
 
 def test_expressions():
     cfg = TrackerConfig()
-    e = solve_face({"jawOpen": 0.8, "eyeBlinkLeft": 0.9, "eyeBlinkRight": 0.1}, np.eye(4), cfg).expressions
-    assert e["aa"] == 0.8
+    e = solve_face({"jawOpen": 0.22, "eyeBlinkLeft": 0.9, "eyeBlinkRight": 0.1}, np.eye(4), cfg).expressions
+    assert math.isclose(e["aa"], 0.5, abs_tol=1e-6)  # range 0.04..0.40
     assert e["blinkLeft"] == 1.0 and e["blinkRight"] == 0.0
     assert "jawOpen" in e  # perfect-sync passthrough
     assert all(0.0 <= v <= 1.0 for v in e.values())
@@ -99,3 +99,39 @@ def test_auto_profile_hysteresis():
     assert [a.update(full) for _ in range(3)][-1] == Profile.FULL
     assert a.update(None) == Profile.FULL  # one bad frame does not drop
     assert a.update(None) == Profile.UPPER
+
+
+def test_visemes_compete():
+    from vtrack.solve.face import VISEMES, compete_visemes
+
+    e = {"aa": 0.8, "ih": 0.0, "ou": 0.4, "ee": 0.1, "oh": 0.0}
+    compete_visemes(e, 4.0)
+    assert sum(e[k] for k in VISEMES) <= 0.8 + 1e-9
+    assert e["aa"] > 0.7 and e["ou"] < 0.1
+
+
+def test_baseline_removes_resting_bias_keeps_peaks():
+    from vtrack.solve.face import BaselineTracker
+
+    b = BaselineTracker(window=10.0)
+    rng = np.random.default_rng(0)
+    out = None
+    for i in range(300):  # 10 s at 30 fps, resting pucker ~0.45 with a few spikes
+        t = i / 30
+        pucker = 0.45 + rng.normal(0, 0.01) + (0.5 if i % 60 == 0 else 0.0)
+        out = b.update({"mouthPucker": pucker, "eyeBlinkLeft": 0.3}, t)
+    assert out["mouthPucker"] < 0.05  # resting value now reads as ~0
+    assert out["eyeBlinkLeft"] == 0.3  # blinks untouched
+    peak = b.update({"mouthPucker": 0.95, "eyeBlinkLeft": 0.3}, 10.1)
+    assert peak["mouthPucker"] > 0.85
+
+
+def test_auto_baseline_fixes_ou_at_rest():
+    from vtrack.solve.face import BaselineTracker
+
+    cfg = TrackerConfig()
+    b = BaselineTracker()
+    e = None
+    for i in range(90):
+        e = solve_face({"mouthPucker": 0.5}, np.eye(4), cfg, baseline=b, t=i / 30).expressions
+    assert e["ou"] < 0.05

@@ -95,6 +95,26 @@ def head_rotation(matrix: np.ndarray) -> np.ndarray:
     return q_from_matrix(np.asarray(matrix, dtype=float)[:3, :3])
 
 
+VISEMES = ("aa", "ih", "ou", "ee", "oh")
+
+
+def compete_visemes(e: dict[str, float], sharpness: float) -> None:
+    """Let the strongest mouth shape dominate, in place.
+
+    Weights are v_i^k / sum(v_j^k); the total is the strongest value, so the
+    mouth opens as much as before but one shape leads instead of a blur of all
+    five (which looks mushy on most VRM models).
+    """
+    vals = np.array([e[k] for k in VISEMES])
+    peak = float(vals.max())
+    if peak <= 1e-6 or sharpness <= 0:
+        return
+    w = vals**sharpness
+    w = w / w.sum()
+    for k, wi in zip(VISEMES, w, strict=True):
+        e[k] = float(wi * peak)
+
+
 def vrm_expressions(bs: dict[str, float], cfg: TrackerConfig) -> dict[str, float]:
     g = bs.get
     jaw = g("jawOpen", 0.0)
@@ -107,24 +127,88 @@ def vrm_expressions(bs: dict[str, float], cfg: TrackerConfig) -> dict[str, float
     brow_up = g("browInnerUp", 0.0)
     wide = 0.5 * (g("eyeWideLeft", 0.0) + g("eyeWideRight", 0.0))
 
-    e = {
+    raw = {
         "aa": jaw,
-        "oh": _clamp01(jaw * funnel * 2.0),
+        "oh": jaw * funnel,
         "ou": max(pucker, funnel) * (1.0 - jaw),
         "ee": stretch,
-        "ih": smile * (1.0 - jaw) * 0.6,
-        "blinkLeft": _remap(g("eyeBlinkLeft", 0.0), cfg.blink_low, cfg.blink_high),
-        "blinkRight": _remap(g("eyeBlinkRight", 0.0), cfg.blink_low, cfg.blink_high),
+        "ih": smile * (1.0 - jaw),
         "happy": smile,
         "angry": brow_down,
-        "sad": _clamp01(frown * brow_up * 2.0),
-        "relaxed": 0.0,
-        "surprised": _clamp01(brow_up * wide * 2.0),
+        "sad": frown * brow_up,
+        "surprised": brow_up * wide,
     }
+    e = {}
+    for k, v in raw.items():
+        lo, hi = cfg.expression_ranges.get(k, (0.0, 1.0))
+        e[k] = _remap(v, lo, hi)
+    e["blinkLeft"] = _remap(g("eyeBlinkLeft", 0.0), cfg.blink_low, cfg.blink_high)
+    e["blinkRight"] = _remap(g("eyeBlinkRight", 0.0), cfg.blink_low, cfg.blink_high)
+    e["relaxed"] = 0.0
     for k, gain in cfg.expression_gain.items():
         if k in e:
             e[k] = _clamp01(e[k] * gain)
+    compete_visemes(e, cfg.viseme_sharpness)
     return e
+
+
+class BaselineTracker:
+    """Learns each blendshape's resting value from recent history.
+
+    Keeps ~10 samples a second over ``window`` seconds and takes a low
+    percentile as the resting value, which is then subtracted and rescaled.
+    Someone whose mouth reads ``mouthPucker = 0.4`` at rest gets 0 there,
+    while talking still reaches 1. Blinks and gaze are left alone.
+    """
+
+    def __init__(self, window: float = 20.0, percentile: float = 5.0, cap: float = 0.6, rate: float = 10.0):
+        self.window = window
+        self.percentile = percentile
+        self.cap = cap
+        self.period = 1.0 / rate
+        self.size = max(int(window * rate), 10)
+        self._buf: dict[str, np.ndarray] = {}
+        self._n = 0
+        self._last_t: float | None = None
+        self._first_t: float | None = None
+        self.baseline: dict[str, float] = {}
+
+    @staticmethod
+    def _skip(k: str) -> bool:
+        return k.startswith("eyeBlink") or k.startswith("eyeLook")
+
+    def reset(self) -> None:
+        self._buf.clear()
+        self._n = 0
+        self._last_t = self._first_t = None
+        self.baseline = {}
+
+    def update(self, bs: dict[str, float], t: float) -> dict[str, float]:
+        if self._first_t is None:
+            self._first_t = t
+        if self._last_t is None or t - self._last_t >= self.period:
+            self._last_t = t
+            i = self._n % self.size
+            for k, v in bs.items():
+                if self._skip(k):
+                    continue
+                buf = self._buf.get(k)
+                if buf is None:
+                    buf = self._buf[k] = np.full(self.size, np.nan)
+                buf[i] = v
+            self._n += 1
+            if self._n % 5 == 0 or self._n == 10:
+                self.baseline = {
+                    k: min(float(np.nanpercentile(b, self.percentile)), self.cap) for k, b in self._buf.items()
+                }
+        # Wait for ~1 s of history before correcting anything.
+        if self._n < 10:
+            return bs
+        out = {}
+        for k, v in bs.items():
+            b = self.baseline.get(k, 0.0)
+            out[k] = v if b <= 0.0 else _clamp01((v - b) / max(1.0 - b, 1e-6))
+        return out
 
 
 def gaze(bs: dict[str, float], cfg: TrackerConfig) -> tuple[float, float]:
@@ -143,10 +227,14 @@ def solve_face(
     matrix: np.ndarray,
     cfg: TrackerConfig,
     calib: FaceCalibration | None = None,
+    baseline: BaselineTracker | None = None,
+    t: float = 0.0,
 ) -> FaceSolution:
     bs = swap_sides(blendshapes) if cfg.swap_eye_sides else dict(blendshapes)
-    if calib:
-        bs = calib.apply_blendshapes(bs)
+    if calib and calib.baseline:
+        bs = calib.apply_blendshapes(bs)  # manual calibration wins
+    elif baseline is not None and cfg.auto_baseline:
+        bs = baseline.update(bs, t)
     head = head_rotation(matrix)
     if calib:
         head = q_mul(q_inv(calib.head), head)
