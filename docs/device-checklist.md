@@ -12,6 +12,27 @@ uv run vtrack run --preview --avatar ~/path/to/avatar.vrm
 
 Open <http://127.0.0.1:39540/>. macOS will ask for camera permission for your terminal app the first time.
 
+## Round 3: the desktop app
+
+Setup is in [app/README.md](../app/README.md): `uv sync` in `core`, `npm install` in `app`, then `npm run tauri dev`.
+
+| Do this | Expect |
+|---|---|
+| Start the app | Avatar icon in the menu bar, no Dock icon; the window opens once below the icon |
+| Click elsewhere | The window hides; clicking the icon shows it again |
+| Right-click the icon | Menu: Open, Settings…, Quit |
+| First run | Three steps: camera, avatar, calibrate. To see them again, quit and start with `VTRACK_SETTINGS=/tmp/fresh.json npm run tauri dev` |
+| Camera list | Your real camera is chosen, OBS Virtual Camera is marked "(virtual)" |
+| Deny camera access in System Settings, restart | Red "Can't open the camera" message with "Open system settings" |
+| Load avatar | The file picker shows .vrm files; the avatar appears and moves |
+| Settings → Avatar | Name, author and license terms from the file |
+| Settings → Tracking | Meters move with your face; sliders change smoothing |
+| Copy OBS link, then add a Browser source in OBS | Transparent avatar in OBS (run `npm run build:overlay` once first) |
+| Tracking switch off | The camera light turns off |
+| Quit | The app and its tracker both exit (Activity Monitor shows no `vtrack`) |
+
+Please send screenshots of the popover in light and dark mode on your Mac, plus anything that looks wrong.
+
 ## Round 2 checks (tracking improvements)
 
 | Do this | Expect |

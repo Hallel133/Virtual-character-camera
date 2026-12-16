@@ -4,7 +4,7 @@ Free, open-source webcam motion capture for VRM avatars. Face, upper body, hands
 
 > The Python package and command-line tool are named `vtrack`.
 >
-> Status: **phase 1, the tracking library** (`core/`). The desktop app (menu-bar/tray UI, Tauri) comes next.
+> Status: the tracking library (`core/`) works; the desktop app (`app/`, menu bar / tray) runs in development. Installers come next.
 
 ## What works today
 
@@ -19,7 +19,8 @@ Free, open-source webcam motion capture for VRM avatars. Face, upper body, hands
 | Output: WebSocket + browser viewer, OBS overlay, VMC protocol | working |
 | Camera picker by name (virtual cameras skipped by default), live switching | working |
 | Smooth 60 Hz display (interpolation between tracking frames) | working |
-| Desktop app, PNG-tuber mode, native virtual camera | planned; UI design brief in [docs/design-brief.md](docs/design-brief.md) |
+| Desktop app: menu-bar/tray popover, settings, first run, PNG-tuber mode | working in development, see [app/README.md](app/README.md) |
+| Installers (bundled tracker), native virtual camera | planned |
 
 ## Quick start
 

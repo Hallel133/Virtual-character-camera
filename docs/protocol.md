@@ -6,8 +6,39 @@
 |---|---|
 | `GET /` | Viewer with controls |
 | `GET /overlay` | Viewer without UI, transparent background (OBS Browser Source) |
-| `GET /avatar.vrm` | The file passed with `--avatar` (404 if none) |
+| `GET /avatar.vrm` | The current VRM avatar (404 if none) |
+| `GET /avatar/png/<slot>` | PNG-tuber layers: `idle_open`, `idle_closed`, `talk_open`, `talk_closed` |
+| `GET /debug.jpg` | Camera image with tracking points (for the app's diagnostic view) |
 | `GET /ws` | WebSocket |
+
+Only our own pages may use the WebSocket or read files cross-origin: the server's own pages, the desktop app (`tauri://localhost`, `http(s)://tauri.localhost`) and the UI dev server (`http://localhost:5173`). Other origins get HTTP 403. Avatar files are served only if they really are VRM (glTF) or PNG files.
+
+## State (server → client)
+
+Sent on connect and after every change:
+
+```json
+{ "type": "state", "version": "0.1.0", "tracking": true,
+  "source": { "kind": "camera", "name": "FaceTime HD Camera" },
+  "cameras": [{ "index": 0, "name": "FaceTime HD Camera", "virtual": false }], "camera": 0,
+  "capture": { "width": 1280, "height": 720, "fps": 30 },
+  "profile": "auto", "config": { "...": "all TrackerConfig fields" },
+  "delegates": { "face": "gpu", "pose_lite": "gpu", "hand": "cpu" },
+  "avatar": { "kind": "vrm", "name": "Luffy", "url": "/avatar.vrm?v=3" },
+  "vmc": { "enabled": false, "host": "127.0.0.1", "port": 39539 },
+  "ui": { "firstRunDone": true },
+  "error": null,
+  "overlayUrl": "http://127.0.0.1:39540/overlay" }
+```
+
+`error` is `null` or `{ "code", "message" }`, where `code` is one of:
+
+| Code | Meaning |
+|---|---|
+| `camera_missing` | No camera, or none matches the choice |
+| `camera_unavailable` | The camera exists but can't be opened: permission denied, or another app is using it |
+| `avatar_invalid` | The chosen file is not a VRM or PNG |
+| `vmc_error` | VMC output failed |
 
 ## Frames (server → client)
 
@@ -50,6 +81,21 @@ Sent when a client connects, and again after every camera change or refresh:
 | `{"cmd": "config", "value": { ...TrackerConfig fields }}` | Update settings |
 | `{"cmd": "camera", "value": 1 \| "FaceTime"}` | Switch camera (index or name), remembered for next start |
 | `{"cmd": "cameras"}` | Re-scan cameras and resend the list |
+| `{"cmd": "tracking", "value": false}` | Pause: releases the camera; `true` resumes |
+| `{"cmd": "reopen"}` | Try the camera again (after an error) |
+| `{"cmd": "capture", "value": {"width": 1280, "height": 720, "fps": 30}}` | Camera resolution and frame rate |
+| `{"cmd": "avatar", "path": "/abs/avatar.vrm"}` | Load a VRM |
+| `{"cmd": "avatar", "png": {"slots": {"idle_open": "/abs/a.png"}, "threshold": 0.3}}` | PNG-tuber; slots merge with the current set |
+| `{"cmd": "avatar", "clear": true}` | Remove the avatar |
+| `{"cmd": "vmc", "value": {"enabled": true, "host": "127.0.0.1", "port": 39539}}` | VMC output |
+| `{"cmd": "ui", "value": {...}}` | Store UI settings (e.g. `firstRunDone`) |
+| `{"cmd": "dismiss"}` | Clear the current error |
+
+Settings changed through commands (camera, avatar, config, capture, VMC, UI) are saved and restored at the next start.
+
+## Desktop-app hand-shake
+
+`vtrack run --app --port 0` picks a free port and prints one JSON line on stdout when ready: `{"ready": true, "port": 51234, "version": "0.1.0"}`. It exits when its stdin closes, so it never outlives the app.
 
 ## VMC
 
