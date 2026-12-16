@@ -21,6 +21,8 @@ def _config(args) -> TrackerConfig:
         cfg.profile = args.profile
     if args.no_mirror:
         cfg.mirror = False
+    if getattr(args, "delegate", None):
+        cfg.delegate = args.delegate
     return cfg
 
 
@@ -173,7 +175,9 @@ def cmd_run(args) -> int:
 
         host, _, port = args.vmc.partition(":")
         vmc = VMCSender(host or "127.0.0.1", int(port or 39539))
-    print(f"vtrack: camera {dev.name!r} {cam.size[0]}x{cam.size[1]}", file=sys.stderr)
+    tracker.detector.warmup()
+    devices = ", ".join(f"{m}={d}" for m, d in tracker.detector.delegates.items())
+    print(f"vtrack: camera {dev.name!r} {cam.size[0]}x{cam.size[1]}; models: {devices}", file=sys.stderr)
     print(f"vtrack: viewer {server.url}   OBS overlay {server.url}overlay", file=sys.stderr)
     if vmc:
         print(f"vtrack: VMC -> {args.vmc}", file=sys.stderr)
@@ -276,6 +280,7 @@ def cmd_replay(args, bench: bool = False) -> int:
         if jsonl:
             jsonl.close()
     report = stats.report(time.monotonic() - start)
+    report["delegates"] = dict(tracker.detector.delegates)
     print(json.dumps(report, indent=2))
     return 0
 
@@ -312,6 +317,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--profile", choices=["auto", "face", "upper", "full"])
         p.add_argument("--no-mirror", action="store_true", help="do not mirror the camera image")
         p.add_argument("--config", help="JSON config file (TrackerConfig fields)")
+        p.add_argument("--delegate", choices=["auto", "gpu", "cpu"], help="inference device (default auto)")
         if camera:
             p.add_argument("--camera", help="camera index or name (default: last used, else the first real camera)")
             p.add_argument("--width", type=int, default=1280)

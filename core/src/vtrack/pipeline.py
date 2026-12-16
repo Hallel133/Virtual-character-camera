@@ -61,7 +61,7 @@ def assign_hands(
 class Tracker:
     def __init__(self, config: TrackerConfig | None = None, detector: Detector | None = None):
         self.cfg = config or TrackerConfig()
-        self.detector = detector or Detector()
+        self.detector = detector or Detector(self.cfg.delegate, self.cfg.threads)
         self.auto = AutoProfile(
             self.cfg.frames_to_upgrade,
             self.cfg.frames_to_downgrade,
@@ -126,6 +126,11 @@ class Tracker:
         t0 = time.perf_counter()
         with self._lock:
             cfg = self.cfg
+            h, w = bgr.shape[:2]
+            if cfg.process_width and w > cfg.process_width:
+                # The models resize internally anyway; a smaller input saves copies.
+                scale = cfg.process_width / w
+                bgr = cv2.resize(bgr, (cfg.process_width, round(h * scale)), interpolation=cv2.INTER_AREA)
             img = cv2.flip(bgr, 1) if cfg.mirror else bgr
             rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
 

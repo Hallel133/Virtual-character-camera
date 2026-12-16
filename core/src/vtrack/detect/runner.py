@@ -8,6 +8,7 @@ during inference. Replay of a recorded clip is therefore deterministic.
 from __future__ import annotations
 
 import os
+import sys
 
 # Quiet MediaPipe / LiteRT start-up logging unless the user asked for it.
 os.environ.setdefault("GLOG_minloglevel", "2")
@@ -51,30 +52,67 @@ def _arr(landmarks, with_vis: bool = False):
     return pts, vis
 
 
+DEFAULT_THREADS = {"face": 2, "pose": 2, "hand": 3}
+
+
 class Detector:
-    def __init__(self, num_threads: int | None = None):
-        self._threads = num_threads
+    """Owns the three landmarkers.
+
+    ``delegate``: "cpu", "gpu", or "auto" (try the GPU per model, fall back to
+    the CPU when the platform cannot create it). ``threads``: CPU threads per
+    model kind ("face", "pose", "hand"); the three run at the same time, so the
+    total should fit the machine's performance cores.
+    """
+
+    def __init__(self, delegate: str = "auto", threads: dict[str, int] | None = None):
+        self.delegate = delegate
+        self.threads = {**DEFAULT_THREADS, **(threads or {})}
+        self.delegates: dict[str, str] = {}  # model -> "gpu" | "cpu", as created
         self._face = None
         self._pose: dict[str, object] = {}
         self._hand = None
         self._pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="vtrack-det")
         self._last_ts = -1
 
-    def _base(self, name: str) -> BaseOptions:
-        return BaseOptions(model_asset_path=str(model_path(name)), cpu_num_threads=self._threads)
+    def _create(self, task, options_cls, model: str, kind: str, **kwargs):
+        """Create a landmarker on the GPU if asked/possible, else on the CPU."""
+        path = str(model_path(model))
+        # "auto" only tries the GPU on macOS (Metal); elsewhere MediaPipe's
+        # Python GPU path is missing or needs extra drivers, and a failed try
+        # still costs memory.
+        auto = ["gpu", "cpu"] if sys.platform == "darwin" else ["cpu"]
+        tries = {"gpu": ["gpu"], "cpu": ["cpu"]}.get(self.delegate, auto)
+        last_err: Exception | None = None
+        for d in tries:
+            if d == "gpu":
+                base = BaseOptions(model_asset_path=path, delegate=BaseOptions.Delegate.GPU)
+            else:
+                base = BaseOptions(
+                    model_asset_path=path, delegate=BaseOptions.Delegate.CPU, cpu_num_threads=self.threads[kind]
+                )
+            try:
+                lm = task.create_from_options(
+                    options_cls(base_options=base, running_mode=vision.RunningMode.VIDEO, **kwargs)
+                )
+            except (RuntimeError, ValueError) as e:
+                last_err = e
+                continue
+            self.delegates[model] = d
+            return lm
+        raise RuntimeError(f"cannot create {model} landmarker ({self.delegate}): {last_err}")
 
     def _face_lm(self):
         if self._face is None:
-            self._face = vision.FaceLandmarker.create_from_options(
-                vision.FaceLandmarkerOptions(
-                    base_options=self._base("face"),
-                    running_mode=vision.RunningMode.VIDEO,
-                    num_faces=1,
-                    output_face_blendshapes=True,
-                    output_facial_transformation_matrixes=True,
-                    min_face_detection_confidence=0.5,
-                    min_tracking_confidence=0.5,
-                )
+            self._face = self._create(
+                vision.FaceLandmarker,
+                vision.FaceLandmarkerOptions,
+                "face",
+                "face",
+                num_faces=1,
+                output_face_blendshapes=True,
+                output_facial_transformation_matrixes=True,
+                min_face_detection_confidence=0.5,
+                min_tracking_confidence=0.5,
             )
         return self._face
 
@@ -84,27 +122,27 @@ class Detector:
             # Keep only one pose model in memory; profile switches are rare (hysteresis).
             for other in list(self._pose):
                 self._pose.pop(other).close()
-            self._pose[key] = vision.PoseLandmarker.create_from_options(
-                vision.PoseLandmarkerOptions(
-                    base_options=self._base(key),
-                    running_mode=vision.RunningMode.VIDEO,
-                    num_poses=1,
-                    min_pose_detection_confidence=0.5,
-                    min_tracking_confidence=0.5,
-                )
+            self._pose[key] = self._create(
+                vision.PoseLandmarker,
+                vision.PoseLandmarkerOptions,
+                key,
+                "pose",
+                num_poses=1,
+                min_pose_detection_confidence=0.5,
+                min_tracking_confidence=0.5,
             )
         return self._pose[key]
 
     def _hand_lm(self):
         if self._hand is None:
-            self._hand = vision.HandLandmarker.create_from_options(
-                vision.HandLandmarkerOptions(
-                    base_options=self._base("hand"),
-                    running_mode=vision.RunningMode.VIDEO,
-                    num_hands=2,
-                    min_hand_detection_confidence=0.5,
-                    min_tracking_confidence=0.5,
-                )
+            self._hand = self._create(
+                vision.HandLandmarker,
+                vision.HandLandmarkerOptions,
+                "hand",
+                "hand",
+                num_hands=2,
+                min_hand_detection_confidence=0.5,
+                min_tracking_confidence=0.5,
             )
         return self._hand
 

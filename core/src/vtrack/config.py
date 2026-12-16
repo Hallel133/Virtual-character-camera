@@ -84,6 +84,12 @@ class TrackerConfig:
     baseline_percentile: float = 5.0
     baseline_cap: float = 0.6  # never treat more than this as "resting"
     filters: dict[str, FilterParams] = field(default_factory=_default_filters)
+    # Inference: "auto" (GPU where possible), "gpu" or "cpu"
+    delegate: str = "auto"
+    # CPU threads per model; the three models run in parallel
+    threads: dict[str, int] = field(default_factory=lambda: {"face": 2, "pose": 2, "hand": 3})
+    # Camera frames wider than this are downscaled before detection (0 = never)
+    process_width: int = 960
     # Root (hips) translation scale, metres per unit of normalized image coords
     root_scale: float = 1.0
 
