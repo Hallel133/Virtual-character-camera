@@ -71,7 +71,8 @@ def test_ws_server_serves_viewer_and_frames():
     srv.start()
     try:
         html = urllib.request.urlopen(srv.url, timeout=3).read().decode()
-        assert "three-vrm" in html
+        # The built overlay (app/ui) if it was copied in, else the bundled viewer page.
+        assert "<canvas" in html or "three-vrm" in html
         with connect(f"ws://127.0.0.1:{srv.port}/ws", open_timeout=3) as ws:
             assert json.loads(ws.recv(timeout=3))["type"] == "cameras"  # hello on connect
             ws.send(json.dumps({"cmd": "calibrate"}))
