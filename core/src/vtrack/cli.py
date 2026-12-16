@@ -7,16 +7,21 @@ import json
 import math
 import sys
 import time
-from dataclasses import asdict, replace
+from dataclasses import asdict
+from pathlib import Path
 
 import numpy as np
 
+from . import __version__
 from .config import TrackerConfig
 from .frame import Frame
 
 
-def _config(args) -> TrackerConfig:
-    cfg = TrackerConfig.load(args.config) if args.config else TrackerConfig()
+def _config(args, saved: dict | None = None) -> TrackerConfig:
+    """Defaults < settings saved by the app < --config file < command-line flags."""
+    cfg = TrackerConfig.from_dict(saved) if saved else TrackerConfig()
+    if args.config:
+        cfg = TrackerConfig.from_dict({**asdict(cfg), **json.loads(Path(args.config).read_text())})
     if args.profile:
         cfg.profile = args.profile
     if args.no_mirror:
@@ -127,104 +132,59 @@ def _open_camera(spec, args, remember: bool = False):
 
 
 def cmd_run(args) -> int:
-    import threading
-
     import cv2
 
-    from .capture.camera import list_cameras
-    from .output.ws import FrameServer
-    from .pipeline import Tracker
+    from . import settings
+    from .session import Session
 
+    saved = settings.load()
+    cfg = _config(args, saved=saved.get("config"))
     try:
-        cam, dev, cams = _open_camera(args.camera, args, remember=args.camera is not None)
-    except RuntimeError as e:
+        session = Session(
+            cfg,
+            camera=args.camera,
+            source=args.source,
+            width=args.width,
+            height=args.height,
+            fps=args.fps,
+            host=args.host,
+            port=args.port,
+            avatar=args.avatar,
+            vmc=args.vmc,
+        ).start()
+    except (OSError, RuntimeError) as e:
         print(f"vtrack: {e}", file=sys.stderr)
         return 1
-    tracker = Tracker(_config(args))
-    state = {"cam": cam, "dev": dev, "cams": cams, "switch": None, "error": None}
-    lock = threading.Lock()
 
-    def cameras_msg() -> dict:
-        return {
-            "type": "cameras",
-            "list": [c.to_dict() for c in state["cams"]],
-            "current": state["dev"].index,
-            "error": state["error"],
-        }
-
-    def on_command(cmd: dict) -> None:
-        c = cmd.get("cmd")
-        if c == "calibrate":
-            tracker.request_calibration()
-        elif c == "profile":
-            tracker.set_config(replace(tracker.cfg, profile=str(cmd.get("value", "auto"))))
-        elif c == "config" and isinstance(cmd.get("value"), dict):
-            tracker.set_config(TrackerConfig.from_dict({**asdict(tracker.cfg), **cmd["value"]}))
-        elif c == "camera" and cmd.get("value") is not None:
-            with lock:
-                state["switch"] = cmd["value"]  # handled by the capture loop
-        elif c == "cameras":
-            state["cams"] = list_cameras()
-            server.broadcast(cameras_msg())
-
-    server = FrameServer(args.host, args.port, on_command=on_command, avatar=args.avatar, hello=cameras_msg)
-    server.start()
-    vmc = None
-    if args.vmc:
-        from .output.vmc import VMCSender
-
-        host, _, port = args.vmc.partition(":")
-        vmc = VMCSender(host or "127.0.0.1", int(port or 39539))
-    tracker.detector.warmup()
-    devices = ", ".join(f"{m}={d}" for m, d in tracker.detector.delegates.items())
-    print(f"vtrack: camera {dev.name!r} {cam.size[0]}x{cam.size[1]}; models: {devices}", file=sys.stderr)
-    print(f"vtrack: viewer {server.url}   OBS overlay {server.url}overlay", file=sys.stderr)
-    if vmc:
-        print(f"vtrack: VMC -> {args.vmc}", file=sys.stderr)
+    if args.app:
+        # Machine-readable hand-shake for the desktop app.
+        print(json.dumps({"ready": True, "port": session.server.port, "version": __version__}), flush=True)
+    else:
+        devices = ", ".join(f"{m}={d}" for m, d in session.tracker.detector.delegates.items())
+        name = session.cam.name if session.cam else "none"
+        print(f"vtrack: source {name!r}; models: {devices}", file=sys.stderr)
+        print(f"vtrack: viewer {session.server.url}   OBS overlay {session.server.url}overlay", file=sys.stderr)
+        if not session.cam and not args.app:
+            print("vtrack: no camera open; pick one in the viewer or with --camera", file=sys.stderr)
 
     from .draw import draw_debug
 
-    fps, last, seq = 0.0, time.monotonic(), -1
+    def preview(frame, bgr):
+        img = cv2.flip(bgr, 1) if session.tracker.cfg.mirror else bgr
+        cv2.imshow("vtrack", draw_debug(img, session.tracker.last_detections, frame, session.fps))
+        key = cv2.waitKey(1) & 0xFF
+        if key in (27, ord("q")):
+            return False
+        if key == ord("c"):
+            session.tracker.request_calibration()
+        return True
+
     try:
-        while True:
-            with lock:
-                want, state["switch"] = state["switch"], None
-            if want is not None:
-                try:
-                    new_cam, new_dev, state["cams"] = _open_camera(want, args, remember=True)
-                    state["cam"].close()
-                    state["cam"], state["dev"], state["error"] = new_cam, new_dev, None
-                    seq = -1
-                    print(f"vtrack: switched to camera {new_dev.name!r}", file=sys.stderr)
-                except RuntimeError as e:
-                    state["error"] = str(e)
-                    print(f"vtrack: {e}", file=sys.stderr)
-                server.broadcast(cameras_msg())
-            r = state["cam"].read(seq, timeout=0.5)
-            if r is None:
-                continue
-            bgr, t, seq = r
-            frame = tracker.process(bgr, t)
-            server.publish(frame)
-            if vmc:
-                vmc.send(frame)
-            now = time.monotonic()
-            fps = 0.9 * fps + 0.1 / max(now - last, 1e-3)
-            last = now
-            if args.preview:
-                img = cv2.flip(bgr, 1) if tracker.cfg.mirror else bgr
-                cv2.imshow("vtrack", draw_debug(img, tracker.last_detections, frame, fps))
-                key = cv2.waitKey(1) & 0xFF
-                if key in (27, ord("q")):
-                    break
-                if key == ord("c"):
-                    tracker.request_calibration()
+        session.run(on_frame=preview if args.preview else None)
     except KeyboardInterrupt:
         pass
     finally:
-        state["cam"].close()
-        server.stop()
-        tracker.close()
+        session.close()
         if args.preview:
             cv2.destroyAllWindows()
     return 0
@@ -327,9 +287,11 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("run", help="track from a camera and serve the viewer / VMC")
     common(p)
     p.add_argument("--host", default="127.0.0.1")
-    p.add_argument("--port", type=int, default=39540)
+    p.add_argument("--port", type=int, default=39540, help="0 picks a free port")
     p.add_argument("--vmc", metavar="HOST:PORT", help="also send VMC protocol, e.g. 127.0.0.1:39539")
     p.add_argument("--avatar", help=".vrm file served to the viewer and OBS overlay")
+    p.add_argument("--source", help="play a video file in a loop instead of a camera (demos, tests)")
+    p.add_argument("--app", action="store_true", help="desktop-app mode: print a JSON ready line on stdout")
     p.add_argument("--preview", action="store_true", help="show the camera debug window (q quits, c calibrates)")
     p.set_defaults(func=cmd_run)
 

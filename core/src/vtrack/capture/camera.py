@@ -193,3 +193,53 @@ class VideoSource:
 
     def close(self) -> None:
         self.cap.release()
+
+
+class FileSource:
+    """A video file played in a loop at its own frame rate, with the same
+    interface as CameraSource. Used for demos and tests without a camera."""
+
+    def __init__(self, path: str):
+        self.path = path
+        self.index = -1
+        self.name = f"File: {path.rsplit('/', 1)[-1]}"
+        self.cap = cv2.VideoCapture(path)
+        if not self.cap.isOpened():
+            raise RuntimeError(f"cannot open video {path}")
+        self.fps = self.cap.get(cv2.CAP_PROP_FPS) or 30.0
+        self._frame: np.ndarray | None = None
+        self._t = 0.0
+        self._seq = 0
+        self._cond = threading.Condition()
+        self._running = True
+        self._thread = threading.Thread(target=self._loop, name="vtrack-file", daemon=True)
+        self._thread.start()
+
+    @property
+    def size(self) -> tuple[int, int]:
+        return int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+
+    def _loop(self) -> None:
+        period = 1.0 / self.fps
+        next_t = time.monotonic()
+        while self._running:
+            ok, frame = self.cap.read()
+            if not ok:
+                self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                continue
+            delay = next_t - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+            next_t = max(next_t + period, time.monotonic() - period)
+            with self._cond:
+                self._frame, self._t = frame, time.monotonic()
+                self._seq += 1
+                self._cond.notify_all()
+
+    read = CameraSource.read
+    frames = CameraSource.frames
+
+    def close(self) -> None:
+        self._running = False
+        self._thread.join(1)
+        self.cap.release()

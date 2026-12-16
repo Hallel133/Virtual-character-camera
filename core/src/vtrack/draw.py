@@ -55,7 +55,7 @@ def _px(pts: np.ndarray, w: int, h: int) -> np.ndarray:
     return np.column_stack([pts[:, 0] * w, pts[:, 1] * h]).astype(int)
 
 
-def draw_debug(image: np.ndarray, det: Detections | None, frame: Frame, fps: float) -> np.ndarray:
+def draw_debug(image: np.ndarray, det: Detections | None, frame: Frame, fps: float, hud: bool = True) -> np.ndarray:
     """``image`` must be the image the detector saw (already mirrored)."""
     out = image.copy()
     h, w = out.shape[:2]
@@ -73,6 +73,8 @@ def draw_debug(image: np.ndarray, det: Detections | None, frame: Frame, fps: flo
             for a, b in _HAND_EDGES:
                 cv2.line(out, tuple(p[a]), tuple(p[b]), _BLUE, 2, cv2.LINE_AA)
 
+    if not hud:
+        return out
     # HUD
     cv2.rectangle(out, (0, 0), (230, 40 + 18 * len(_BARS)), (20, 20, 20), -1)
     total = frame.timings.get("total", 0.0)
