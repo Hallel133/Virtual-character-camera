@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSCameraUsageDescription</key>
+  <string>Virtual character camera uses the camera to track your face, body and hands and move your avatar. Video never leaves your computer.</string>
+  <key>LSUIElement</key>
+  <true/>
+</dict>
+</plist>

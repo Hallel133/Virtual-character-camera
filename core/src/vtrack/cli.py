@@ -159,6 +159,19 @@ def cmd_run(args) -> int:
     if args.app:
         # Machine-readable hand-shake for the desktop app.
         print(json.dumps({"ready": True, "port": session.server.port, "version": __version__}), flush=True)
+        # The app keeps our stdin open; when it closes (the app quit or
+        # crashed), stop instead of lingering in the background.
+        import threading
+
+        def watch_parent():
+            try:
+                while sys.stdin.read(1024):
+                    pass
+            except (OSError, ValueError):
+                pass
+            session.stop()
+
+        threading.Thread(target=watch_parent, name="vtrack-parent", daemon=True).start()
     else:
         devices = ", ".join(f"{m}={d}" for m, d in session.tracker.detector.delegates.items())
         name = session.cam.name if session.cam else "none"

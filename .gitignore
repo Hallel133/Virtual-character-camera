@@ -25,3 +25,5 @@ target/
 app/dist/
 core/src/vtrack/viewer/overlay.html
 core/src/vtrack/viewer/assets/
+app/src-tauri/target/
+app/src-tauri/gen/
