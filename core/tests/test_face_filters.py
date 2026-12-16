@@ -28,7 +28,7 @@ def test_calibration_removes_neutral_offset():
     q0 = q_from_axis_angle(np.array([1.0, 0, 0]), 0.3)
     m = np.eye(4)
     m[:3, :3] = q_to_matrix(q0)
-    calib = FaceCalibration(head=q0, baseline={"mouthSmileLeft": 0.3, "mouthSmileRight": 0.3})
+    calib = FaceCalibration(head=q0, baseline={"mouthSmileLeft": 0.3, "mouthSmileRight": 0.3}, manual=True)
     sol = solve_face({"mouthSmileLeft": 0.3, "mouthSmileRight": 0.3}, m, TrackerConfig(), calib)
     assert q_angle(sol.head_world) < 1e-9
     assert sol.expressions["happy"] < 1e-9
@@ -135,3 +135,40 @@ def test_auto_baseline_fixes_ou_at_rest():
     for i in range(90):
         e = solve_face({"mouthPucker": 0.5}, np.eye(4), cfg, baseline=b, t=i / 30).expressions
     assert e["ou"] < 0.05
+
+
+def _matrix(rot=None, t=(0.0, 0.0, -60.0)):
+    m = np.eye(4)
+    if rot is not None:
+        m[:3, :3] = q_to_matrix(rot)
+    m[:3, 3] = t
+    return m
+
+
+def test_perspective_fix_face_below_camera_looking_at_it():
+    from vtrack.mathx import q_from_two_vectors
+    from vtrack.solve.face import perspective_fix
+
+    t = np.array([0.0, -20.0, -60.0])  # face below the camera axis
+    to_cam = -t / np.linalg.norm(t)
+    look_at_camera = q_from_two_vectors(np.array([0, 0, 1.0]), to_cam)  # face turned up towards it
+    m = _matrix(look_at_camera, t)
+    sol = solve_face({}, m, TrackerConfig(auto_neutral=False))
+    assert math.degrees(q_angle(sol.head_world)) < 0.5
+    assert q_angle(perspective_fix(_matrix())) < 1e-9  # centred face: no change
+
+
+def test_auto_neutral_learns_constant_pitch():
+    from vtrack.solve.face import NeutralPitch
+
+    cfg = TrackerConfig(perspective_correction=False)
+    pitched = q_from_axis_angle(np.array([1.0, 0, 0]), math.radians(-12))  # constantly looking up
+    n = NeutralPitch(window=30, max_deg=20)
+    sol = None
+    for i in range(10 * 30):
+        sol = solve_face({}, _matrix(pitched), cfg, neutral=n, t=i / 30)
+    assert math.degrees(q_angle(sol.head_world)) < 0.5
+    # a nod on top of it still shows
+    nod = q_from_axis_angle(np.array([1.0, 0, 0]), math.radians(-12 + 20))
+    sol = solve_face({}, _matrix(nod), cfg, neutral=n, t=10.01)
+    assert math.isclose(math.degrees(q_angle(sol.head_world)), 20, abs_tol=0.5)

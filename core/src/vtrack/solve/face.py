@@ -12,12 +12,22 @@ world rotation directly (the image has already been mirrored if requested).
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 import numpy as np
 
 from ..config import TrackerConfig
-from ..mathx import q_from_matrix, q_identity, q_inv, q_mul
+from ..mathx import (
+    q_clamp_angle,
+    q_from_axis_angle,
+    q_from_matrix,
+    q_from_two_vectors,
+    q_identity,
+    q_inv,
+    q_mul,
+    q_to_euler,
+)
 
 ARKIT_NAMES = (
     "browDownLeft", "browDownRight", "browInnerUp", "browOuterUpLeft", "browOuterUpRight",
@@ -66,6 +76,7 @@ def swap_sides(bs: dict[str, float]) -> dict[str, float]:
 @dataclass
 class FaceCalibration:
     head: np.ndarray = field(default_factory=q_identity)
+    manual: bool = False  # True once the user pressed Calibrate
     # per-blendshape resting value, subtracted and rescaled
     baseline: dict[str, float] = field(default_factory=dict)
 
@@ -93,6 +104,53 @@ class FaceSolution:
 
 def head_rotation(matrix: np.ndarray) -> np.ndarray:
     return q_from_matrix(np.asarray(matrix, dtype=float)[:3, :3])
+
+
+_PERSPECTIVE_MAX = math.radians(30)
+
+
+def perspective_fix(matrix: np.ndarray) -> np.ndarray:
+    """Rotation that makes "looking at the camera" read as looking straight ahead.
+
+    The matrix translation is the face position in camera space (cm, z < 0).
+    A face above, below or beside the optical axis must turn towards the
+    camera to look at it; without this fix that turn shows up on the avatar
+    as a constant tilt.
+    """
+    t = np.asarray(matrix, dtype=float)[:3, 3]
+    if t[2] >= -1e-6:
+        return q_identity()
+    to_camera = -t / np.linalg.norm(t)
+    q = q_from_two_vectors(to_camera, np.array([0.0, 0.0, 1.0]))
+    return q_clamp_angle(q, _PERSPECTIVE_MAX)
+
+
+class NeutralPitch:
+    """Learns the head pitch the user usually holds (camera above or below
+    eye level) and removes it. Median over ``window`` seconds at 2 Hz,
+    limited to +-``max_deg``."""
+
+    def __init__(self, window: float = 30.0, max_deg: float = 20.0):
+        self.window = window
+        self.max = math.radians(max_deg)
+        self._samples: list[tuple[float, float]] = []
+        self._last_t: float | None = None
+        self.pitch = 0.0
+
+    def reset(self) -> None:
+        self._samples.clear()
+        self._last_t = None
+        self.pitch = 0.0
+
+    def update(self, head: np.ndarray, t: float) -> np.ndarray:
+        if self._last_t is None or t - self._last_t >= 0.5:
+            self._last_t = t
+            self._samples.append((t, q_to_euler(head)[0]))
+            self._samples = [(ts, p) for ts, p in self._samples if t - ts <= self.window]
+            if len(self._samples) >= 6:  # ~3 s before it starts correcting
+                med = float(np.median([p for _, p in self._samples]))
+                self.pitch = max(-self.max, min(self.max, med))
+        return q_mul(q_from_axis_angle(np.array([1.0, 0.0, 0.0]), -self.pitch), head)
 
 
 VISEMES = ("aa", "ih", "ou", "ee", "oh")
@@ -229,15 +287,20 @@ def solve_face(
     calib: FaceCalibration | None = None,
     baseline: BaselineTracker | None = None,
     t: float = 0.0,
+    neutral: NeutralPitch | None = None,
 ) -> FaceSolution:
     bs = swap_sides(blendshapes) if cfg.swap_eye_sides else dict(blendshapes)
-    if calib and calib.baseline:
+    if calib and calib.manual and calib.baseline:
         bs = calib.apply_blendshapes(bs)  # manual calibration wins
     elif baseline is not None and cfg.auto_baseline:
         bs = baseline.update(bs, t)
     head = head_rotation(matrix)
-    if calib:
+    if cfg.perspective_correction:
+        head = q_mul(perspective_fix(matrix), head)
+    if calib and calib.manual:
         head = q_mul(q_inv(calib.head), head)
+    elif neutral is not None and cfg.auto_neutral:
+        head = neutral.update(head, t)
     expr = vrm_expressions(bs, cfg)
     if cfg.perfect_sync:
         for k in ARKIT_NAMES:

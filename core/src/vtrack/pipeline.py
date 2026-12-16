@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from dataclasses import dataclass, field
@@ -17,7 +18,15 @@ from .frame import Frame
 from .mathx import q_identity, q_mul
 from .profiles import AutoProfile, Profile
 from .solve.body import BodySolver, apply_limits, head_and_neck, local_from_world
-from .solve.face import VISEMES, BaselineTracker, FaceCalibration, head_rotation, solve_face
+from .solve.face import (
+    VISEMES,
+    BaselineTracker,
+    FaceCalibration,
+    NeutralPitch,
+    head_rotation,
+    perspective_fix,
+    solve_face,
+)
 from .solve.hands import solve_hand
 from .solve.rig import GROUPS, IDLE_POSE, P
 
@@ -93,6 +102,10 @@ class Tracker:
         params = (self.cfg.baseline_window, self.cfg.baseline_percentile, self.cfg.baseline_cap)
         if b is None or (b.window, b.percentile, b.cap) != params:
             self._baseline = BaselineTracker(*params)
+        n = getattr(self, "_neutral", None)
+        nparams = (self.cfg.auto_neutral_window, self.cfg.auto_neutral_max_deg)
+        if n is None or (n.window, round(math.degrees(n.max), 6)) != nparams:
+            self._neutral = NeutralPitch(*nparams)
         self._f_blink = FilterBank(f["blink"])
         self._f_gaze = OneEuro(f["gaze"])
         self._f_root = OneEuro(f["root"])
@@ -164,13 +177,16 @@ class Tracker:
         # Face --------------------------------------------------------------
         if det.face_blendshapes is not None and det.face_matrix is not None:
             if self._calib_request:
-                self.calib.face = FaceCalibration(
-                    head=head_rotation(det.face_matrix), baseline=dict(det.face_blendshapes)
-                )
+                head0 = head_rotation(det.face_matrix)
+                if cfg.perspective_correction:
+                    head0 = q_mul(perspective_fix(det.face_matrix), head0)
+                self.calib.face = FaceCalibration(head=head0, baseline=dict(det.face_blendshapes), manual=True)
                 if det.pose_image is not None:
                     self.calib.root_center = 0.5 * (det.pose_image[P.L_HIP] + det.pose_image[P.R_HIP])
                 self._calib_request = False
-            sol = solve_face(det.face_blendshapes, det.face_matrix, cfg, self.calib.face, self._baseline, t)
+            sol = solve_face(
+                det.face_blendshapes, det.face_matrix, cfg, self.calib.face, self._baseline, t, self._neutral
+            )
             head = self._f_head("head", sol.head_world, t)
             expr = {}
             for k, v in sol.expressions.items():

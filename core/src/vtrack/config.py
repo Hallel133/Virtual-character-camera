@@ -84,6 +84,12 @@ class TrackerConfig:
     baseline_percentile: float = 5.0
     baseline_cap: float = 0.6  # never treat more than this as "resting"
     filters: dict[str, FilterParams] = field(default_factory=_default_filters)
+    # Treat "looking at the camera" as looking straight ahead
+    perspective_correction: bool = True
+    # Learn the usual head pitch (camera above/below eye level) and remove it
+    auto_neutral: bool = True
+    auto_neutral_window: float = 30.0
+    auto_neutral_max_deg: float = 20.0
     # Inference: "auto" (GPU where possible), "gpu" or "cpu"
     delegate: str = "auto"
     # CPU threads per model; the three models run in parallel

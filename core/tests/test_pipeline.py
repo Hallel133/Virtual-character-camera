@@ -38,7 +38,8 @@ def test_tracker_on_portrait(portrait):
     from vtrack.mathx import q_angle
     from vtrack.pipeline import Tracker
 
-    with Tracker(TrackerConfig(profile="upper")) as tr:
+    # A cropped photo: the face's place in the frame says nothing about the camera.
+    with Tracker(TrackerConfig(profile="upper", perspective_correction=False)) as tr:
         for i in range(5):
             frame = tr.process(portrait, i / 30)
     assert frame.confidence["face"] == 1.0
