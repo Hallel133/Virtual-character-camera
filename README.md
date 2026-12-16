@@ -17,7 +17,9 @@ Free, open-source webcam motion capture for VRM avatars. Face, upper body, hands
 | Profiles: Auto / Face / Upper / Full, with hysteresis | working |
 | Smoothing (One Euro), hold-then-fade on tracking loss, calibration | working |
 | Output: WebSocket + browser viewer, OBS overlay, VMC protocol | working |
-| Desktop app, PNG-tuber mode, native virtual camera | planned |
+| Camera picker by name (virtual cameras skipped by default), live switching | working |
+| Smooth 60 Hz display (interpolation between tracking frames) | working |
+| Desktop app, PNG-tuber mode, native virtual camera | planned; UI design brief in [docs/design-brief.md](docs/design-brief.md) |
 
 ## Quick start
 
@@ -47,7 +49,7 @@ The first run downloads the MediaPipe models (about 26 MB) into your user cache 
 | `vtrack cameras` | List cameras |
 | `vtrack models` | Download the models ahead of time |
 
-Common options: `--profile auto|face|upper|full`, `--no-mirror`, `--config settings.json`, `--camera N`.
+Common options: `--camera` (index or name, e.g. `--camera facetime`; default: last used, else the first real camera), `--profile auto|face|upper|full`, `--delegate auto|gpu|cpu`, `--no-mirror`, `--config settings.json`.
 
 ## How it works
 

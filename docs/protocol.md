@@ -31,6 +31,16 @@ One JSON text message per processed camera frame:
 - `root`: hips offset in metres, used only in the `full` profile.
 - `confidence`: 1 = tracked or held; between 0 and 1 while fading; 0 = lost.
 
+## Camera list (server → client)
+
+Sent when a client connects, and again after every camera change or refresh:
+
+```json
+{ "type": "cameras", "list": [{ "index": 0, "name": "OBS Virtual Camera", "virtual": true },
+                               { "index": 1, "name": "FaceTime HD Camera", "virtual": false }],
+  "current": 1, "error": null }
+```
+
 ## Commands (client → server)
 
 | Message | Effect |
@@ -38,6 +48,8 @@ One JSON text message per processed camera frame:
 | `{"cmd": "calibrate"}` | Next frame with a face becomes the neutral pose |
 | `{"cmd": "profile", "value": "auto" \| "face" \| "upper" \| "full"}` | Change profile |
 | `{"cmd": "config", "value": { ...TrackerConfig fields }}` | Update settings |
+| `{"cmd": "camera", "value": 1 \| "FaceTime"}` | Switch camera (index or name), remembered for next start |
+| `{"cmd": "cameras"}` | Re-scan cameras and resend the list |
 
 ## VMC
 

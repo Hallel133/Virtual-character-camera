@@ -12,6 +12,30 @@ uv run vtrack run --preview --avatar ~/path/to/avatar.vrm
 
 Open <http://127.0.0.1:39540/>. macOS will ask for camera permission for your terminal app the first time.
 
+## Round 2 checks (tracking improvements)
+
+| Do this | Expect |
+|---|---|
+| `uv run vtrack cameras` | Real names; OBS Virtual Camera marked `(virtual)`; your webcam marked `(default)` |
+| `uv run vtrack run` with no `--camera` | Opens your real webcam, not OBS |
+| Pick another camera in the viewer's camera menu | Switches without restarting; remembered next time |
+| Lower one arm below the frame | That arm relaxes down by your side after half a second; the other keeps tracking |
+| `--profile face` | Arms hang relaxed, never a T-pose |
+| Sit still and look at the screen for ~5 s without pressing Calibrate | Head settles to looking straight ahead |
+| Talk normally | `aa` reaches most of its range; with the mouth closed, `ou` stays near 0 |
+| Viewer motion | Smooth; add `?smooth=0` to the URL to compare |
+
+Speed with both hands in view:
+
+```bash
+uv run vtrack bench --delegate auto
+uv run vtrack bench --delegate cpu
+```
+
+Send both outputs. The `delegates` line shows whether the GPU was used.
+
+Please also record two **raw camera** clips of about 30 s each with QuickTime (File → New Movie Recording): one talking (say "a e i o u" and some sentences), one with hand gestures. Raw clips, not a screen recording, are what the mouth ranges can be tuned on.
+
 ## Direction checks (mirror on, the default)
 
 | Do this | Expect on the avatar |
