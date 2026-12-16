@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 import threading
 import time
@@ -20,11 +21,26 @@ def default_backend() -> int:
     return cv2.CAP_V4L2
 
 
+# Name fragments of virtual cameras. They are listed but never picked by
+# default: tracking one would track a video feed (or our own output).
+VIRTUAL_HINTS = re.compile(
+    r"\b(virtual|vtrack|snap camera|mmhmm|ndi|xsplit|manycam|streamlabs|camtwist)\b", re.IGNORECASE
+)
+
+
+def is_virtual(name: str) -> bool:
+    return bool(VIRTUAL_HINTS.search(name))
+
+
 @dataclass
 class CameraDevice:
     index: int
     name: str
     backend: int
+    virtual: bool = False
+
+    def to_dict(self) -> dict:
+        return {"index": self.index, "name": self.name, "virtual": self.virtual}
 
 
 def list_cameras() -> list[CameraDevice]:
@@ -33,7 +49,13 @@ def list_cameras() -> list[CameraDevice]:
 
         cams = enumerate_cameras(default_backend())
         if cams:
-            return [CameraDevice(c.index, c.name, c.backend) for c in cams]
+            out, seen = [], set()
+            for c in cams:
+                if c.index in seen:  # some backends list one device twice
+                    continue
+                seen.add(c.index)
+                out.append(CameraDevice(c.index, c.name, c.backend, is_virtual(c.name)))
+            return out
     except Exception:  # noqa: BLE001 - enumeration is best effort
         pass
     found = []
@@ -45,14 +67,50 @@ def list_cameras() -> list[CameraDevice]:
     return found
 
 
+def resolve_camera(spec: int | str | None, cameras: list[CameraDevice] | None = None) -> CameraDevice | None:
+    """Pick a camera.
+
+    - an int (or a string of digits) is an index
+    - any other string matches a camera name (case-insensitive substring)
+    - ``None`` picks the first camera that is not virtual
+    Returns ``None`` when nothing matches.
+    """
+    cams = list_cameras() if cameras is None else cameras
+    if isinstance(spec, str) and spec.strip().isdigit():
+        spec = int(spec)
+    if isinstance(spec, int):
+        for c in cams:
+            if c.index == spec:
+                return c
+        # Enumeration may be unavailable: trust the index.
+        return CameraDevice(spec, f"Camera {spec}", default_backend()) if not cams else None
+    if isinstance(spec, str) and spec:
+        needle = spec.lower()
+        exact = [c for c in cams if c.name.lower() == needle]
+        partial = [c for c in cams if needle in c.name.lower()]
+        return (exact or partial or [None])[0]
+    real = [c for c in cams if not c.virtual]
+    return (real or cams or [None])[0]
+
+
 class CameraSource:
     """Grabs frames on a background thread and keeps only the newest one, so
     the tracker always works on the freshest image instead of a queue."""
 
-    def __init__(self, index: int = 0, width: int = 1280, height: int = 720, fps: int = 30, backend: int | None = None):
+    def __init__(
+        self,
+        index: int = 0,
+        width: int = 1280,
+        height: int = 720,
+        fps: int = 30,
+        backend: int | None = None,
+        name: str | None = None,
+    ):
+        self.index = index
+        self.name = name or f"Camera {index}"
         self.cap = cv2.VideoCapture(index, default_backend() if backend is None else backend)
         if not self.cap.isOpened():
-            raise RuntimeError(f"cannot open camera {index} (check camera permission)")
+            raise RuntimeError(f"cannot open camera {self.name!r} (index {index}; check camera permission)")
         self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
         self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
         self.cap.set(cv2.CAP_PROP_FPS, fps)

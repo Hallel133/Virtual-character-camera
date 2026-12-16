@@ -49,6 +49,7 @@
   <span id="status"><span><span id="dot" class="dot"></span><span id="conn">offline</span></span>
     <span id="fps">– fps</span><span id="profile">–</span><span id="ms">– ms</span></span>
   <span class="grow"></span>
+  <select id="cameraSel" title="Camera"><option>Camera…</option></select>
   <select id="profileSel" title="Tracking profile">
     <option value="auto">Auto</option><option value="face">Face</option>
     <option value="upper">Upper body</option><option value="full">Full body</option>
@@ -170,6 +171,7 @@ function connect() {
   ws.onclose = () => { setConn(false); setTimeout(connect, 1000); };
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
+    if (msg.type === "cameras") { showCameras(msg); return; }
     if (msg.type !== "frame") return;
     receive(msg);
     frames++;
@@ -187,6 +189,19 @@ const file = document.getElementById("file");
 document.getElementById("load").onclick = () => file.click();
 file.onchange = () => file.files[0] && loadFile(file.files[0]);
 document.getElementById("calib").onclick = () => send({ cmd: "calibrate" });
+const cameraSel = document.getElementById("cameraSel");
+function showCameras(msg) {
+  cameraSel.replaceChildren(...msg.list.map((c) => {
+    const o = document.createElement("option");
+    o.value = c.index;
+    o.textContent = c.virtual ? `${c.name} (virtual)` : c.name;
+    o.selected = c.index === msg.current;
+    return o;
+  }));
+  cameraSel.title = msg.error || "Camera";
+  cameraSel.style.borderColor = msg.error ? "var(--bad)" : "";
+}
+cameraSel.onchange = (e) => send({ cmd: "camera", value: Number(e.target.value) });
 document.getElementById("profileSel").onchange = (e) => send({ cmd: "profile", value: e.target.value });
 addEventListener("dragover", (e) => e.preventDefault());
 addEventListener("drop", (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) loadFile(f); });

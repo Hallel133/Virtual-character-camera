@@ -42,7 +42,9 @@ class FrameServer:
         port: int = DEFAULT_PORT,
         on_command: Callable[[dict], None] | None = None,
         avatar: str | Path | None = None,
+        hello: Callable[[], dict] | None = None,
     ):
+        self.hello = hello
         self.avatar = Path(avatar) if avatar else None
         self.host = host
         self.port = port
@@ -75,6 +77,13 @@ class FrameServer:
         msg = json.dumps({"type": "frame", **frame.to_dict()}, separators=(",", ":"))
         self._loop.call_soon_threadsafe(broadcast, set(self._clients), msg)
 
+    def broadcast(self, message: dict) -> None:
+        """Send a JSON message to every connected client (thread-safe)."""
+        if not self._clients or self._loop is None:
+            return
+        msg = json.dumps(message, separators=(",", ":"))
+        self._loop.call_soon_threadsafe(broadcast, set(self._clients), msg)
+
     @property
     def client_count(self) -> int:
         return len(self._clients)
@@ -103,6 +112,8 @@ class FrameServer:
     async def _handler(self, ws: ServerConnection) -> None:
         self._clients.add(ws)
         try:
+            if self.hello:
+                await ws.send(json.dumps(self.hello(), separators=(",", ":")))
             async for raw in ws:
                 try:
                     cmd = json.loads(raw)

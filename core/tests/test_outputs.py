@@ -62,7 +62,7 @@ def test_vmc_udp_roundtrip():
 
 def test_ws_server_serves_viewer_and_frames():
     received = []
-    srv = FrameServer("127.0.0.1", 0, on_command=received.append)
+    srv = FrameServer("127.0.0.1", 0, on_command=received.append, hello=lambda: {"type": "cameras", "list": []})
     # port 0 is not reported back by the API; pick a free port instead
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
@@ -73,6 +73,7 @@ def test_ws_server_serves_viewer_and_frames():
         html = urllib.request.urlopen(srv.url, timeout=3).read().decode()
         assert "three-vrm" in html
         with connect(f"ws://127.0.0.1:{srv.port}/ws", open_timeout=3) as ws:
+            assert json.loads(ws.recv(timeout=3))["type"] == "cameras"  # hello on connect
             ws.send(json.dumps({"cmd": "calibrate"}))
             for _ in range(50):
                 if srv.client_count:

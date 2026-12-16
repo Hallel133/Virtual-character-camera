@@ -100,19 +100,55 @@ class _Stats:
         }
 
 
+def _open_camera(spec, args, remember: bool = False):
+    """Resolve ``spec`` (index, name or None) and open it. Returns (source, device, cameras)."""
+    from . import settings
+    from .capture.camera import CameraSource, list_cameras, resolve_camera
+
+    cams = list_cameras()
+    if spec is None:
+        last = settings.load().get("camera")
+        dev = resolve_camera(last, cams) if last else None
+        if dev is None or dev.virtual:
+            dev = resolve_camera(None, cams)
+    else:
+        dev = resolve_camera(spec, cams)
+    if dev is None:
+        if not cams:
+            raise RuntimeError("no camera found (check that one is connected and camera permission is granted)")
+        names = ", ".join(c.name for c in cams)
+        raise RuntimeError(f"no camera matches {spec!r} (available: {names})")
+    src = CameraSource(dev.index, args.width, args.height, args.fps, backend=dev.backend, name=dev.name)
+    if remember:
+        settings.save(camera=dev.name)
+    return src, dev, cams
+
+
 def cmd_run(args) -> int:
+    import threading
+
     import cv2
 
-    from .capture.camera import CameraSource
+    from .capture.camera import list_cameras
     from .output.ws import FrameServer
     from .pipeline import Tracker
 
     try:
-        cam = CameraSource(args.camera, args.width, args.height, args.fps)
+        cam, dev, cams = _open_camera(args.camera, args, remember=args.camera is not None)
     except RuntimeError as e:
         print(f"vtrack: {e}", file=sys.stderr)
         return 1
     tracker = Tracker(_config(args))
+    state = {"cam": cam, "dev": dev, "cams": cams, "switch": None, "error": None}
+    lock = threading.Lock()
+
+    def cameras_msg() -> dict:
+        return {
+            "type": "cameras",
+            "list": [c.to_dict() for c in state["cams"]],
+            "current": state["dev"].index,
+            "error": state["error"],
+        }
 
     def on_command(cmd: dict) -> None:
         c = cmd.get("cmd")
@@ -122,24 +158,48 @@ def cmd_run(args) -> int:
             tracker.set_config(replace(tracker.cfg, profile=str(cmd.get("value", "auto"))))
         elif c == "config" and isinstance(cmd.get("value"), dict):
             tracker.set_config(TrackerConfig.from_dict({**asdict(tracker.cfg), **cmd["value"]}))
+        elif c == "camera" and cmd.get("value") is not None:
+            with lock:
+                state["switch"] = cmd["value"]  # handled by the capture loop
+        elif c == "cameras":
+            state["cams"] = list_cameras()
+            server.broadcast(cameras_msg())
 
-    server = FrameServer(args.host, args.port, on_command=on_command, avatar=args.avatar).start()
+    server = FrameServer(args.host, args.port, on_command=on_command, avatar=args.avatar, hello=cameras_msg)
+    server.start()
     vmc = None
     if args.vmc:
         from .output.vmc import VMCSender
 
         host, _, port = args.vmc.partition(":")
         vmc = VMCSender(host or "127.0.0.1", int(port or 39539))
-    print(f"vtrack: camera {args.camera} {cam.size[0]}x{cam.size[1]}", file=sys.stderr)
+    print(f"vtrack: camera {dev.name!r} {cam.size[0]}x{cam.size[1]}", file=sys.stderr)
     print(f"vtrack: viewer {server.url}   OBS overlay {server.url}overlay", file=sys.stderr)
     if vmc:
         print(f"vtrack: VMC -> {args.vmc}", file=sys.stderr)
 
     from .draw import draw_debug
 
-    fps, last = 0.0, time.monotonic()
+    fps, last, seq = 0.0, time.monotonic(), -1
     try:
-        for bgr, t in cam.frames():
+        while True:
+            with lock:
+                want, state["switch"] = state["switch"], None
+            if want is not None:
+                try:
+                    new_cam, new_dev, state["cams"] = _open_camera(want, args, remember=True)
+                    state["cam"].close()
+                    state["cam"], state["dev"], state["error"] = new_cam, new_dev, None
+                    seq = -1
+                    print(f"vtrack: switched to camera {new_dev.name!r}", file=sys.stderr)
+                except RuntimeError as e:
+                    state["error"] = str(e)
+                    print(f"vtrack: {e}", file=sys.stderr)
+                server.broadcast(cameras_msg())
+            r = state["cam"].read(seq, timeout=0.5)
+            if r is None:
+                continue
+            bgr, t, seq = r
             frame = tracker.process(bgr, t)
             server.publish(frame)
             if vmc:
@@ -158,7 +218,7 @@ def cmd_run(args) -> int:
     except KeyboardInterrupt:
         pass
     finally:
-        cam.close()
+        state["cam"].close()
         server.stop()
         tracker.close()
         if args.preview:
@@ -169,7 +229,7 @@ def cmd_run(args) -> int:
 def cmd_replay(args, bench: bool = False) -> int:
     import cv2
 
-    from .capture.camera import CameraSource, VideoSource
+    from .capture.camera import VideoSource
     from .draw import draw_debug
     from .pipeline import Tracker
 
@@ -177,7 +237,7 @@ def cmd_replay(args, bench: bool = False) -> int:
         if getattr(args, "input", None):
             src = VideoSource(args.input)
         else:
-            src = CameraSource(args.camera, args.width, args.height, args.fps)
+            src, _, _ = _open_camera(args.camera, args)
     except RuntimeError as e:
         print(f"vtrack: {e}", file=sys.stderr)
         return 1
@@ -221,13 +281,18 @@ def cmd_replay(args, bench: bool = False) -> int:
 
 
 def cmd_cameras(args) -> int:
-    from .capture.camera import list_cameras
+    from . import settings
+    from .capture.camera import list_cameras, resolve_camera
 
     cams = list_cameras()
     if not cams:
         print("no cameras found")
+        return 0
+    last = settings.load().get("camera")
+    default = (resolve_camera(last, cams) if last else None) or resolve_camera(None, cams)
     for c in cams:
-        print(f"{c.index}: {c.name}")
+        tags = [t for t, on in (("virtual", c.virtual), ("default", c is default)) if on]
+        print(f"{c.index}: {c.name}" + (f"  ({', '.join(tags)})" if tags else ""))
     return 0
 
 
@@ -248,7 +313,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--no-mirror", action="store_true", help="do not mirror the camera image")
         p.add_argument("--config", help="JSON config file (TrackerConfig fields)")
         if camera:
-            p.add_argument("--camera", type=int, default=0)
+            p.add_argument("--camera", help="camera index or name (default: last used, else the first real camera)")
             p.add_argument("--width", type=int, default=1280)
             p.add_argument("--height", type=int, default=720)
             p.add_argument("--fps", type=int, default=30)
