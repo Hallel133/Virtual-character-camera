@@ -6,7 +6,7 @@
 //! stops by itself. If it dies unexpectedly it is restarted, with back-off.
 
 use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 #[derive(Default)]
 struct Inner {
+    resource_dir: Option<PathBuf>,
     child: Option<Child>,
     stdin: Option<ChildStdin>,
     port: Option<u16>,
@@ -26,26 +27,27 @@ pub struct Server(Arc<Mutex<Inner>>);
 
 /// How to start the tracker: the bundled binary in a release, `uv run` in dev.
 /// VTRACK_EXTRA_ARGS adds options, e.g. `--source clip.mp4` for a demo.
-fn command() -> Command {
-    let mut c = base_command();
+fn command(resource_dir: Option<&Path>) -> Command {
+    let mut c = base_command(resource_dir);
     if let Ok(extra) = std::env::var("VTRACK_EXTRA_ARGS") {
         c.args(extra.split_whitespace());
     }
     c
 }
 
-fn base_command() -> Command {
+fn base_command(resource_dir: Option<&Path>) -> Command {
     let args = ["run", "--app", "--port", "0"];
-    // 1. Release: the frozen sidecar next to our executable.
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            for name in ["vtrack-server", "vtrack-server.exe"] {
-                let p = dir.join(name);
-                if p.is_file() {
-                    let mut c = Command::new(p);
-                    c.args(args);
-                    return c;
-                }
+    // 1. Release: the frozen tracker bundled as a resource
+    //    (macOS: Contents/Resources/vtrack-server/vtrack-server), or next to our executable.
+    let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
+    let dirs = [resource_dir.map(|d| d.join("vtrack-server")), exe_dir];
+    for dir in dirs.into_iter().flatten() {
+        for name in ["vtrack-server", "vtrack-server.exe"] {
+            let p = dir.join(name);
+            if p.is_file() {
+                let mut c = Command::new(p);
+                c.args(args);
+                return c;
             }
         }
     }
@@ -59,20 +61,25 @@ fn base_command() -> Command {
 }
 
 impl Server {
+    /// Where the app's bundled resources live (set once at start-up).
+    pub fn set_resource_dir(&self, dir: Option<PathBuf>) {
+        self.0.lock().unwrap().resource_dir = dir;
+    }
+
     pub fn port(&self) -> Option<u16> {
         self.0.lock().unwrap().port
     }
 
     pub fn start(&self) {
-        let generation = {
+        let (generation, resource_dir) = {
             let mut s = self.0.lock().unwrap();
             if s.child.is_some() || s.stopping {
                 return;
             }
             s.generation += 1;
-            s.generation
+            (s.generation, s.resource_dir.clone())
         };
-        let mut cmd = command();
+        let mut cmd = command(resource_dir.as_deref());
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
         #[cfg(windows)]
         {

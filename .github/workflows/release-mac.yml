@@ -1,0 +1,60 @@
+name: release-mac
+
+# Builds the macOS app (Apple Silicon) with the tracker bundled inside and
+# uploads the .dmg. Tags v* also publish it on a GitHub Release.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+    branches: ["claude/mac-installer"]
+
+permissions:
+  contents: write
+
+jobs:
+  dmg:
+    runs-on: macos-14
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+
+      - name: Build (UI, tracker, app bundle)
+        run: bash app/scripts/build-release.sh --bundles app,dmg
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: virtual-character-camera-macos-arm64
+          path: app/src-tauri/target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+
+      - name: Smoke test the bundled tracker
+        working-directory: core
+        run: |
+          APP=$(ls -d ../app/src-tauri/target/release/bundle/macos/*.app | head -1)
+          uv run python packaging/smoke.py "$APP/Contents/Resources/vtrack-server/vtrack-server"
+
+      - name: Check the signature (ad-hoc)
+        continue-on-error: true
+        run: |
+          APP=$(ls -d app/src-tauri/target/release/bundle/macos/*.app | head -1)
+          codesign --verify --deep --verbose=2 "$APP"
+          du -sh "$APP"
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: app/src-tauri/target/release/bundle/dmg/*.dmg
+          generate_release_notes: true

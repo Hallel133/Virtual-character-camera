@@ -118,6 +118,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory); // menu-bar app, no Dock icon
 
+            server.set_resource_dir(app.path().resource_dir().ok());
             server.start();
 
             let open = MenuItem::with_id(app, "open", "Open", true, None::<&str>)?;

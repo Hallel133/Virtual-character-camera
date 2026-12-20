@@ -20,9 +20,19 @@ Free, open-source webcam motion capture for VRM avatars. Face, upper body, hands
 | Camera picker by name (virtual cameras skipped by default), live switching | working |
 | Smooth 60 Hz display (interpolation between tracking frames) | working |
 | Desktop app: menu-bar/tray popover, settings, first run, PNG-tuber mode | working in development, see [app/README.md](app/README.md) |
-| Installers (bundled tracker), native virtual camera | planned |
+| macOS installer (.dmg, tracker bundled, built by GitHub Actions) | working |
+| Windows / Linux installers, notarized macOS build, native virtual camera | planned |
 
-## Quick start
+## Install (macOS, Apple Silicon)
+
+1. Download `Virtual character camera_*.dmg` from [Releases](https://github.com/Hallel133/virtual-character-camera/releases). The latest test build is under **Actions → release-mac → Artifacts**.
+2. Open the `.dmg` and drag the app to Applications.
+3. The app is free and not signed with a paid Apple certificate, so the first launch needs one extra step. Right-click the app and choose **Open**, then **Open** again. If macOS still refuses, go to **System Settings → Privacy & Security** and click **Open Anyway**.
+4. The avatar icon appears in the menu bar. Allow camera access when asked.
+
+The app includes the tracker and its models: no Python, no download on first start. It takes about 350 MB on disk, mostly MediaPipe and OpenCV.
+
+## Quick start (from source)
 
 Requires [uv](https://docs.astral.sh/uv/) and Python 3.12.
 

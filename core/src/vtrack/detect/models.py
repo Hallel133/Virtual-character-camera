@@ -16,10 +16,23 @@ MODELS = {
 }
 
 
+def bundled_model_dir() -> Path | None:
+    """Models shipped inside a frozen build (PyInstaller), if any."""
+    if getattr(sys, "frozen", False):
+        base = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+        d = base / "models"
+        if d.is_dir():
+            return d
+    return None
+
+
 def model_dir() -> Path:
     env = os.environ.get("VTRACK_MODEL_DIR")
     if env:
         return Path(env)
+    bundled = bundled_model_dir()
+    if bundled is not None:
+        return bundled
     if sys.platform == "darwin":
         base = Path.home() / "Library" / "Caches"
     elif sys.platform == "win32":

@@ -75,7 +75,28 @@ Export the design system from Claude Design and replace the files in `ui/public/
 
 Then copy `components/index.d.ts` to `ui/src/obs.d.ts`. App-specific layout lives only in `ui/src/app.css`, which uses the tokens and no colors of its own.
 
+## Release build
+
+```bash
+npm run release
+```
+
+This runs `scripts/build-release.sh`, which:
+1. builds the UI and the OBS overlay;
+2. freezes the tracker with PyInstaller into `core/dist/vtrack-server/`, models included (`core/packaging/`);
+3. runs `tauri build` with `src-tauri/tauri.release.conf.json`, which bundles that folder as `Contents/Resources/vtrack-server/`.
+
+On macOS the result is `src-tauri/target/release/bundle/dmg/*.dmg`, ad-hoc signed. GitHub Actions (`.github/workflows/release-mac.yml`) does the same on a Mac runner for every push to `claude/mac-installer` and every `v*` tag. Tags also publish the `.dmg` on a GitHub Release.
+
+To check a frozen tracker on its own:
+
+```bash
+cd core && uv run python packaging/smoke.py dist/vtrack-server/vtrack-server
+```
+
 ## Not done yet
 
-- **Release builds:** `npm run tauri build` works, but a release must bundle the tracker as a standalone `vtrack-server` binary (PyInstaller), so users don't need Python. That packaging step and signed installers are the next milestone. The shell already looks for `vtrack-server` next to its executable.
+- **Notarization:** needs a paid Apple Developer ID. Without it, the first launch needs right-click → Open.
+- **Intel Macs:** universal or x86_64 builds.
+- **Windows and Linux installers:** the same script works with `--bundles` for those platforms, but it is not wired into CI yet.
 - **Built-in virtual camera:** for now, OBS's virtual camera is used.

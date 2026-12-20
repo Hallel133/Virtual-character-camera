@@ -8,7 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "build:overlay": "npm run build && node scripts/copy-overlay.mjs",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "release": "bash scripts/build-release.sh"
   },
   "dependencies": {
     "@pixiv/three-vrm": "^3.6.1",
