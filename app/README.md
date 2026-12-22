@@ -86,7 +86,7 @@ This runs `scripts/build-release.sh`, which:
 2. freezes the tracker with PyInstaller into `core/dist/vtrack-server/`, models included (`core/packaging/`);
 3. runs `tauri build` with `src-tauri/tauri.release.conf.json`, which bundles that folder as `Contents/Resources/vtrack-server/`.
 
-On macOS the result is `src-tauri/target/release/bundle/dmg/*.dmg`, ad-hoc signed. GitHub Actions (`.github/workflows/release-mac.yml`) does the same on a Mac runner for every push to `claude/mac-installer` and every `v*` tag. Tags also publish the `.dmg` on a GitHub Release.
+On macOS the result is `src-tauri/target/release/bundle/dmg/*.dmg`, ad-hoc signed. GitHub Actions (`.github/workflows/release-mac.yml`) does the same on a Mac runner for every push to `main` and every `v*` tag. Tags also publish the `.dmg` on a GitHub Release.
 
 To check a frozen tracker on its own:
 
